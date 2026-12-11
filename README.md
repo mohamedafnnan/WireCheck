@@ -13,12 +13,12 @@ After setup, open the local web address printed by Streamlit. Add components in 
 ## The dashboard tabs
 
 - **Live wiring** shows cards and a 2D wiring overview. It refreshes once each second.
-- **3D wiring** is a Wokwi-inspired dark-grid workspace with an angled ESP32 DevKit, pin headers, component cards, and colored signal wires. Drag to pan and use the zoom buttons. It is a logical wiring map, not a camera image or physical breadboard measurement.
+- **3D wiring** displays an interactive ESP32-DevKitC V4 CAD model with logical component cards and state-colored wires. Drag the model to rotate it, scroll or pinch to zoom it, and drag the empty grid to pan. Use the workspace zoom and reset buttons to change the full view.
 - **Pre-deployment test** runs a 10-second check for components that can be switched or pressed.
 - **History and report** stores events and lets you download JSON and CSV files.
 - **Firmware code** shows the actual ESP32 `.ino` file. Click the copy button on the code box, or download the file for Arduino IDE.
 
-The 3D view explains which signals the software is checking. Green means OK, red means a fault, amber means the user should check it, and grey means the board has not supplied enough information. Its Wokwi-like appearance is for familiar visualization; it does not claim that wires have an exact physical breadboard position.
+The 3D view uses a representative CAD model and logical overlays. Green means OK, red means a fault, amber means check, and grey means the board has not supplied enough information. The model is not the user’s exact board revision, and the overlays do not show real wire locations or physical measurements.
 
 ## How the software works, step by step
 
@@ -153,11 +153,20 @@ The **Pre-deployment test** tab always provides GPIO-pair screening, even with n
 
 This is a weak-pull screening test, not a resistance measurement, Kelvin continuity test, or general-purpose method for locating arbitrary shorts elsewhere in a circuit. The ESP32 uses weak pull-up and pull-down input modes in both directions, never drives opposing output levels, and restores both pins to `INPUT`. Results are likely connected/shorted, no short detected, or inconclusive with an agreement percentage. Older telemetry without `gpio_pair` remains accepted; malformed telemetry is rejected.
 
-## Pinout exports and 3D board model
+## Pinout exports and the 3D board
 
 The sidebar's **Export pinout** panel downloads the current supported GPIO map and configured roles as Markdown (`wirecheck_pinout.md`), JSON (`wirecheck_pinout.json`), or CSV (`wirecheck_pinout.csv`). These are generated on demand and are not saved to the repository.
 
-The 3D wiring tab uses `assets/esp32-devkit-board.glb`, an unbranded ESP32 DevKit board model from [Innerscene](https://www.innerscene.com/tools/library/3d-parts/esp32-devkit-board-bef73658). It is released to the public domain under CC0 and is included for visualization only; the logical wiring schematic remains the diagnostic source of truth.
+To use the 3D view, open the browser dashboard and select **3D wiring**. The ESP32-DevKitC V4 model loads from the dashboard itself; it does not need a separate download or account.
+
+- Drag on the board model to rotate it. Use the mouse wheel or a pinch gesture to zoom the model.
+- Drag the empty dark-grid area to pan the whole workspace. Use **+** and **−** to scale the workspace, or **Reset view** to restore the original view.
+- Add components in the sidebar. Their cards and colored signal paths appear beside the board. Simulator changes and accepted hardware telemetry update the same component states and wire colors.
+- Read the status on each component card. Green means OK, red means fault, amber means check, and grey means the board has not supplied enough information.
+
+The board is Innerscene's ESP32-DevKitC V4 CAD model, released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). See the [model source and dimensions](https://www.innerscene.com/tools/library/3d-parts/esp32-devkitc-v4-layout-1ab70892). The dashboard serves the GLB from `site/assets/esp32-devkitc-v4.glb` and the viewer code locally from `site/vendor/`.
+
+This is a representative board model based on published dimensions. The colored paths and component cards are logical overlays driven by simulator state or telemetry. They do not show actual physical wire routing, prove a wire's location, or measure a real breadboard. Keep the existing disconnected, unpowered, current-limited low-voltage safety rules when testing hardware.
 
 ## Verification
 

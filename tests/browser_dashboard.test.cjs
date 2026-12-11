@@ -96,3 +96,56 @@ test('logical topology renders safely with zero, one, and multiple components', 
   assert.match(componentHost.innerHTML, /Second/);
   assert.match(svg.innerHTML, /class="topology-wire check"/);
 });
+
+test('3D board uses the local CC0 GLB and self-hosted licensed viewer', () => {
+  const root = path.join(__dirname, '..');
+  const html = fs.readFileSync(path.join(root, 'site', 'index.html'), 'utf8');
+  const attribution = fs.readFileSync(path.join(root, 'site', 'assets', 'README.md'), 'utf8');
+  const model = fs.readFileSync(path.join(root, 'site', 'assets', 'esp32-devkitc-v4.glb'));
+  const jsonLength = model.readUInt32LE(12);
+  const gltf = JSON.parse(model.subarray(20, 20 + jsonLength).toString('utf8').trim());
+
+  assert.match(html, /src="assets\/esp32-devkitc-v4\.glb"/);
+  assert.match(html, /src="vendor\/model-viewer-4\.4\.0\.min\.js"/);
+  assert.match(html, /camera-controls/);
+  assert.match(html, /creativecommons\.org\/publicdomain\/zero\/1\.0/);
+  assert.match(attribution, /Innerscene/);
+  assert.match(attribution, /CC0 1\.0/);
+  assert.ok(gltf.nodes.some(node => node.name === 'ESP32 DevKit board' && node.extras?.license === 'CC0-1.0'));
+});
+
+test('mobile topology keeps eight component cards within the responsive stage', () => {
+  const { api, elements } = dashboard();
+  const stage = elements.get('topology-stage');
+  const componentHost = elements.get('topology-components');
+  const svg = elements.get('topology-svg');
+  stage.clientWidth = 356;
+  stage.clientHeight = 620;
+  api.state.parts = Array.from({ length: 8 }, (_, i) => ({
+    name: `Part ${i + 1}`,
+    type: ['I', 'D', 'S', 'B', 'Z', 'O', 'I', 'D'][i],
+    arg: i % 2 ? 4 : 60,
+    state: 'unknown',
+  }));
+
+  api.renderTopology();
+  const cards = Array.from(componentHost.innerHTML.matchAll(/style="left:(\d+)px;top:(\d+)px"/g), match => ({
+    x: Number(match[1]),
+    y: Number(match[2]),
+  }));
+  assert.equal(cards.length, 8);
+  assert.ok(cards.every(({ x, y }) => x >= 0 && x + 155 <= stage.clientWidth && y >= 0 && y + 60 <= stage.clientHeight));
+  assert.equal(svg.viewBox, '0 0 356 620');
+});
+
+test('Reset view restores the model camera and full workspace scale', () => {
+  const { api, elements } = dashboard();
+  elements.get('topology-zoom-in').onclick();
+  elements.get('topology-reset').onclick();
+  const model = elements.get('esp32-model');
+
+  assert.equal(elements.get('topology-scene').style.transform, 'translate(0px,0px) scale(1)');
+  assert.equal(model['camera-orbit'], '35deg 72deg 90%');
+  assert.equal(model['camera-target'], 'auto auto auto');
+  assert.equal(model['field-of-view'], '30deg');
+});
