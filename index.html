@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="WireCheck browser dashboard simulator for safe, low-voltage wiring diagnostics.">
+  <meta name="theme-color" content="#132238">
+  <title>WireCheck dashboard</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="topology.css">
+  <link rel="stylesheet" href="a11y.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to dashboard</a>
+  <noscript><p style="padding:16px;margin:0;background:#fff3cd">WireCheck needs JavaScript to run the dashboard.</p></noscript>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">W</span><span>WireCheck</span></div>
+      <div class="transport"><span class="transport-dot sim" id="transport-dot"></span><span id="transport-label">Simulator</span><span class="transport-note" id="transport-badge-note">browser demo · no hardware connection</span></div>
+      <a class="github-link" href="https://github.com/mohamedafnnan/WireCheck" target="_blank" rel="noreferrer">GitHub ↗</a>
+    </header>
+    <div class="workspace">
+      <aside class="sidebar">
+        <div class="sidebar-scroll">
+          <section><h2>Board</h2><label for="transport">Connection</label><select id="transport"><option value="sim">Simulator</option><option value="serial">USB serial (Web Serial)</option><option value="bridge">Wi-Fi via local bridge</option></select><div id="transport-controls"><button id="connect-transport" class="primary full" disabled>Simulator active</button><label id="wifi-ip-wrap" hidden>ESP32 IP address<input id="wifi-ip" inputmode="decimal" placeholder="192.168.1.42"></label></div><p id="transport-note" class="sidebar-note" aria-live="polite">Simulator readings do not come from real hardware.</p></section>
+          <section><div class="section-title"><h2>Components</h2><span id="component-count">2 / 8</span></div><div id="component-list"></div><details id="add-details"><summary>Add a component</summary><div class="form-stack"><label>Type<select id="component-type"><option value="I">I2C device</option><option value="D">DHT11 / DHT22</option><option value="S">Signal sensor</option><option value="B">Button or switch</option><option value="Z">Buzzer</option><option value="O">LED or relay</option></select></label><label>Name<input id="component-name" value="New component"></label><label id="component-arg-label">Address (hex)<input id="component-arg" value="0x76" aria-describedby="form-error"></label><p id="form-error" class="form-error" role="alert" hidden></p><button id="add-component" class="primary full">Add component</button></div></details></section>
+          <section><h2>I²C bus pins</h2><div class="two-col"><label>SDA<select id="sda"><option>21</option><option>4</option><option>5</option><option>13</option><option>14</option></select></label><label>SCL<select id="scl"><option>22</option><option>23</option><option>18</option><option>19</option><option>25</option></select></label></div></section>
+          <section><details><summary>Export</summary><div class="button-stack"><button data-download="pinout-md">Download pinout (.md)</button><button data-download="pinout-json">Download pinout (.json)</button><button data-download="pinout-csv">Download pinout (.csv)</button><button data-download="artifact">Download project (.json)</button></div></details></section>
+          <section><details><summary>Import AI-generated wiring</summary><p class="sidebar-note">Upload a WireCheck JSON artifact or one fenced JSON artifact in Markdown. The browser validates the basic project shape before replacing the simulator project.</p><input id="import-file" type="file" accept=".json,.md,.txt"><button id="import-button" class="full">Import into dashboard</button></details></section>
+          <div class="safety-mini"><strong>Safety boundary</strong><p>Only disconnected, unpowered, current-limited low-voltage wiring. Never use WireCheck on mains, energized equipment, unknown circuits, or a harness connected to another power source.</p></div>
+        </div>
+      </aside>
+      <main class="main-content" id="main">
+        <div class="page-heading"><div><h1>WireCheck</h1><p>Add your components and see which connection is not working.</p></div><span class="sim-badge">SIMULATION: readings do not come from real hardware</span></div>
+        <div class="tabs" role="tablist" aria-label="Dashboard sections"><button class="tab active" data-tab="live" role="tab" id="tab-live" aria-controls="live" aria-selected="true">Live wiring</button><button class="tab" data-tab="topology" role="tab" id="tab-topology" aria-controls="topology" aria-selected="false" tabindex="-1">3D wiring</button><button class="tab" data-tab="test" role="tab" id="tab-test" aria-controls="test" aria-selected="false" tabindex="-1">Pre-deployment test</button><button class="tab" data-tab="history" role="tab" id="tab-history" aria-controls="history" aria-selected="false" tabindex="-1">History and report</button><button class="tab" data-tab="firmware" role="tab" id="tab-firmware" aria-controls="firmware" aria-selected="false" tabindex="-1">Firmware code</button></div>
+        <section id="live" class="panel active" role="tabpanel" aria-labelledby="tab-live"><div class="metrics" id="metrics"></div><div class="overview-card"><div class="card-heading"><div><h2>2D wiring overview</h2><p>Logical wiring map driven by the same simulator state as the diagnostic cards.</p></div><span class="legend"><i class="ok"></i> working <i class="fault"></i> fault <i class="check"></i> check <i class="unknown"></i> unknown</span></div><div id="wiring-map" class="wiring-map"></div></div><div id="diagnostic-cards" class="diagnostic-cards"></div></section>
+        <section id="topology" class="panel" role="tabpanel" aria-labelledby="tab-topology">
+          <div class="panel-intro">
+            <h2>3D wiring</h2>
+            <p>Drag to orbit, Shift+drag or right-drag to pan, scroll or pinch to zoom. Generated component meshes and colored wire paths follow dashboard state.</p>
+            <p class="muted">They are logical overlays, not measured wiring or proof of a physical fault or wire location.</p>
+            <p class="model-credit">Model: Innerscene, original ESP32-DevKitC V4 layout · <a href="https://www.innerscene.com/tools/library/3d-parts/esp32-devkitc-v4-layout-1ab70892" target="_blank" rel="noreferrer">source and dimensions</a> · <a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noreferrer">CC0 1.0</a></p>
+          </div>
+          <div class="topology-toolbar"><button id="topology-reset">Reset view</button><button id="topology-zoom-out" aria-label="Zoom view out">−</button><button id="topology-zoom-in" aria-label="Zoom view in">+</button><span>Green = working · red = fault · amber = check · grey = no board data</span></div>
+          <div class="topology-stage" id="topology-stage">
+            <canvas id="topology-canvas" role="img" aria-label="3D view of an ESP32 board and its components. Component status is also listed in the cards over the view and on the Live wiring tab."></canvas>
+            <div id="topology-components"></div>
+            <p id="model-status" class="model-status" aria-live="polite">Loading the local 3D board model…</p>
+          </div>
+        </section>
+        <section id="test" class="panel" role="tabpanel" aria-labelledby="tab-test"><div class="panel-intro"><h2>Pre-deployment test</h2><p>Watches self-checking components for 10 seconds. Check buzzers, LEDs and buttons on the Live tab first, or the result is INCOMPLETE.</p></div><div class="test-block"><h3>GPIO-pair weak-pull screening</h3><p class="muted">Both pins must be unused and disconnected from external loads. This is a weak-pull screening test, not a resistance measurement, Kelvin continuity test, or general-purpose short locator.</p><div class="two-col wide"><label>First free GPIO<select id="pair-a"></select></label><label>Second free GPIO<select id="pair-b"></select></label></div><button id="pair-test" class="primary">Test GPIO pair</button><div id="pair-result" aria-live="polite"></div></div><div class="test-block"><h3>Component endurance test</h3><p class="muted">Run the simulator's 10-second check for components that can be switched or pressed.</p><button id="endurance-test" class="primary">Run 10-second test</button><div id="endurance-result" aria-live="polite"></div></div></section>
+        <section id="history" class="panel" role="tabpanel" aria-labelledby="tab-history"><div class="panel-intro"><h2>History and report</h2><p>Simulator events are kept in this browser tab only. They are not uploaded or saved to the repository.</p></div><div id="history-table"></div><div class="report-actions"><button data-download="report">JSON report</button><button data-download="events-csv">CSV of events</button><button id="clear-history" class="danger">Clear history</button></div></section>
+        <section id="firmware" class="panel" role="tabpanel" aria-labelledby="tab-firmware"><div class="panel-intro"><h2>Firmware code</h2><p>This is the ESP32 firmware stored in the project. Copy it into Arduino IDE or download the tracked <code>.ino</code> file. Wi-Fi credentials stay local and are never shown here.</p></div><div class="firmware-actions"><button id="copy-firmware" class="primary">Copy code</button><button id="download-firmware">Download firmware (.ino)</button><a class="button-link" href="https://github.com/mohamedafnnan/WireCheck/blob/main/firmware/wirecheck_i2c/wirecheck_i2c.ino" target="_blank" rel="noreferrer">Open tracked source on GitHub ↗</a></div><pre id="firmware-code" class="code-block">Loading tracked firmware source…</pre></section>
+      </main>
+    </div>
+  </div>
+  <script src="vendor/three-r128.min.js"></script>
+  <script src="vendor/GLTFLoader-r128.js"></script>
+  <script src="topology-3d.js"></script>
+  <script src="app.js"></script>
+  <script src="enhance.js"></script>
+</body>
+</html>
