@@ -2,28 +2,28 @@
 
 **Updated:** 2026-12-12 (Asia/Kolkata)
 
-## Scope and evidence
+## Tested code
 
-This record distinguishes software and compilation evidence from electrical validation. No physical ESP32 bench validation has been performed. The documented electrical limits and evidence boundaries are in [`measurement-method.md`](measurement-method.md); source scope is recorded in [`measurement-source-notes.md`](measurement-source-notes.md).
+The implementation was tested and deployed from commit `052cc0301a6377c893aafccc509bde555e67a9d0` on `main`. The verification-record follow-up contains documentation only.
 
 ## Local checks
 
-Completed in the recovered checkout on branch `main`:
+Completed in the recovered checkout with Python 3.12.3:
 
-- Python 3.12.3 unit suite: 22 tests passed with `python -m unittest discover tests -v`.
+- Python unit suite: 22 tests passed with `python -m unittest discover tests -v`.
 - Required Python `py_compile` list passed.
 - Browser JavaScript syntax check passed; browser regression suite passed with 17 tests.
 - The canonical project example validated. Temporary variants with an extra top-level field and boolean `version` were rejected.
 - `git diff --check` passed.
-- Pages packaging rehearsal passed: the tracked dashboard index is byte-identical to `site/index.html`; the firmware asset copy and local Three.js r128, matching GLTFLoader r128, and GLB assets were present.
+- Pages packaging rehearsal passed. The tracked dashboard index is byte-identical to `site/index.html`; firmware packaging and local Three.js r128, matching GLTFLoader r128, and GLB assets were present.
 - PlatformIO Core 6.1.18 build passed for `esp32dev` with `espressif32@6.9.0` (Arduino-ESP32 2.0.17). The reported image size was 378,533 / 1,310,720 bytes flash (28.9%) and 27,660 / 327,680 bytes RAM (8.4%). This confirms compilation only, not electrical behavior.
 
-The commands are listed in the repository README and workflow. Local check logs were generated during this session; the tracked facts above are the results relevant to this checkout.
+## GitHub Actions and live Pages
 
-## Deployment status
+The [successful Pages workflow run](https://github.com/mohamedafnnan/WireCheck/actions/runs/48895252106) built and deployed commit `052cc0301a6377c893aafccc509bde555e67a9d0`. Test, firmware-build, site-build, pages-upload, and deploy jobs all succeeded.
 
-The GitHub Actions run, deployed Pages version, HTTP checks, and verified source commit are pending. This record will be updated after the push and successful deployment; no published version is claimed here.
+On 2026-12-12, the public [WireCheck dashboard](https://mohamedafnnan.github.io/WireCheck/) and the following assets returned HTTP 200: `app.js`, `firmware/wirecheck_i2c.ino`, `vendor/three-r128.min.js`, `vendor/GLTFLoader-r128.js`, and `assets/esp32-devkitc-v4.glb`. The downloaded contents matched their checked-in sources byte for byte.
 
 ## Physical validation
 
-No physical ESP32 or electrical bench tests have been conducted. The repository documents intended isolated, disconnected, current-limited 3.3 V experiments only. Software telemetry, simulation, I²C acknowledgements, GPIO screening, weak-pull ground sensing, and analyzer captures are evidence limited to their probe points; none establishes milliohm continuity, protective-earth or safety-ground integrity, exact resistance, or the integrity of one physical jumper.
+No physical ESP32 or electrical bench tests have been conducted. The repository documents intended isolated, disconnected, current-limited 3.3 V experiments only. Software telemetry, simulation, I²C acknowledgements, GPIO screening, weak-pull ground sensing, and analyzer captures are evidence limited to their probe points. They do not establish milliohm continuity, protective-earth or safety-ground integrity, exact resistance, or the integrity of one physical jumper. See [`measurement-method.md`](measurement-method.md) and [`measurement-source-notes.md`](measurement-source-notes.md).
