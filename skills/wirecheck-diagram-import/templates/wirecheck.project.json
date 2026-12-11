@@ -1,0 +1,9 @@
+{
+  "format": "wirecheck.project",
+  "version": 1,
+  "board": {"sda": 21, "scl": 22},
+  "components": [
+    {"name": "OLED", "kind": "i2c", "address": "0x3c"},
+    {"name": "Buzzer", "kind": "buzzer", "gpio": 25}
+  ]
+}

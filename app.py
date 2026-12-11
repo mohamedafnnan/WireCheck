@@ -15,6 +15,7 @@ from rules import MAX_PARTS, PINS, TYPES, problems, validate_project
 from station import SIM_STATES, SIMULATOR, WIFI, Station, ports
 from audio_detection import classify_buzzer_audio
 from buzzer_audio import buzzer_audio
+from wirecheck_import import parse_wirecheck_bytes, project_to_document
 
 SAVED = Path(__file__).with_name("components.json")
 DEFAULT = dict(sda=21, scl=22, parts=[dict(name="OLED", type="I", arg=0x3C),
@@ -224,6 +225,19 @@ with st.sidebar:
         st.download_button("Download pinout (.md)", pinout_markdown(rows), "wirecheck_pinout.md", "text/markdown", on_click="ignore")
         st.download_button("Download pinout (.json)", json.dumps(dict(sda=project["sda"], scl=project["scl"], pins=rows), indent=2), "wirecheck_pinout.json", "application/json", on_click="ignore")
         st.download_button("Download pinout (.csv)", pinout_csv(rows), "wirecheck_pinout.csv", "text/csv", on_click="ignore")
+    with st.expander("Import AI-generated wiring"):
+        st.caption("Upload a WireCheck JSON artifact, or Markdown/text containing one fenced JSON artifact. The imported project drives the existing wiring diagrams and diagnostics.")
+        import_file = st.file_uploader("WireCheck interchange file", type=["json", "wirecheck", "md", "txt"], key="wirecheck-import-file")
+        if st.button("Import into dashboard", disabled=import_file is None):
+            try:
+                imported = parse_wirecheck_bytes(import_file.getvalue())
+                st.session_state.project = imported
+                st.session_state.load_warning = ""
+                save()
+                st.rerun()
+            except (ValueError, UnicodeDecodeError) as exc:
+                st.error(f"Import rejected: {exc}")
+        st.download_button("Download current AI artifact (.json)", json.dumps(project_to_document(project), indent=2), "wirecheck.project.json", "application/json", on_click="ignore")
 
 errors = problems(parts, project["sda"], project["scl"])
 if errors:

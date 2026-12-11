@@ -115,3 +115,9 @@ The 3D wiring tab uses `assets/esp32-devkit-board.glb`, an unbranded ESP32 DevKi
 ```
 
 To validate the component JavaScript, extract the inline script from `buzzer_audio_component/index.html` to `/tmp/wirecheck_buzzer_audio_component.js` and run `node --check /tmp/wirecheck_buzzer_audio_component.js`. Arduino CLI and PlatformIO were not available during the last check, so ESP32 compilation and physical audio/GPIO validation remain pending on hardware with the Espressif board package installed. Local `.venv/`, Python caches, databases, `components.json`, and `wirecheck_secrets.h` are ignored and must not be committed.
+
+## AI-generated project import
+
+After generating ESP32 or electronics code, an AI can produce a `wirecheck.project.json` artifact using the bundled `wirecheck-diagram-import` skill. In the sidebar, open **Import AI-generated wiring** and upload the JSON file, or a Markdown/text file containing one fenced JSON artifact. WireCheck validates the board pins, component types, GPIO conflicts, names, and I²C addresses before replacing the current project.
+
+A valid import feeds the existing Live wiring cards, 2D wiring overview, 3D wiring view, pre-deployment GPIO-pair exclusions, pinout exports, and reports. The artifact is a logical wiring map; it does not contain source code, credentials, raw microphone data, resistance measurements, or claims that I²C proves VCC/GND continuity.

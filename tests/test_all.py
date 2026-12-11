@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from audio_detection import classify_buzzer_audio  # noqa: E402
+from wirecheck_import import document_to_project, parse_wirecheck_text, project_to_document  # noqa: E402
 from rules import command, diagnose, problems, signed_command, validate_project, validate_sample  # noqa: E402
 from station import SIMULATOR, UDP_PORT, WIFI, Station  # noqa: E402
 
@@ -77,6 +78,30 @@ class AudioClassifier(unittest.TestCase):
         self.assertEqual(classify_buzzer_audio(active)["status"], "active")
         self.assertEqual(classify_buzzer_audio(silent)["status"], "inconclusive")
         self.assertEqual(classify_buzzer_audio(passive)["label"], "likely passive")
+
+
+class WirecheckImport(unittest.TestCase):
+    def test_json_and_markdown_artifacts_feed_project_shape(self):
+        document = {
+            "format": "wirecheck.project", "version": 1,
+            "board": {"sda": 21, "scl": 22},
+            "components": [
+                {"name": "OLED", "kind": "i2c", "address": "0x3c"},
+                {"name": "Buzzer", "kind": "buzzer", "gpio": 25},
+            ],
+        }
+        text = "Here is the generated design:\n```json\n" + json.dumps(document) + "\n```"
+        project = parse_wirecheck_text(text)
+        self.assertEqual(project, {"sda": 21, "scl": 22, "parts": [
+            {"name": "OLED", "type": "I", "arg": 60},
+            {"name": "Buzzer", "type": "Z", "arg": 25},
+        ]})
+        self.assertEqual(document_to_project(project_to_document(project)), project)
+
+    def test_invalid_ai_artifact_is_rejected(self):
+        with self.assertRaises(ValueError):
+            parse_wirecheck_text(json.dumps({"format": "wirecheck.project", "version": 1,
+                                             "components": [{"name": "unsafe", "kind": "buzzer", "gpio": 21}]}))
 
 
 def station():
