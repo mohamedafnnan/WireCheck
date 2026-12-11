@@ -13,6 +13,7 @@ import asyncio
 import ipaddress
 import json
 import os
+import secrets
 import sys
 import socket
 import time
@@ -27,6 +28,10 @@ UDP_PORT = 4210
 BRIDGE_HOST = "127.0.0.1"
 BRIDGE_PORT = int(os.environ.get("WIRECHECK_WEB_BRIDGE_PORT", "8765"))
 TOKEN = os.environ.get("WIRECHECK_WIFI_TOKEN", "")
+ALLOWED_ORIGINS = {origin.strip() for origin in os.environ.get(
+    "WIRECHECK_ALLOWED_ORIGINS",
+    "https://mohamedafnnan.github.io, http://localhost:8501, http://127.0.0.1:8501",
+).split(",") if origin.strip()}
 
 
 def next_nonce(previous):
@@ -34,6 +39,10 @@ def next_nonce(previous):
 
 
 async def bridge_client(websocket):
+    origin = getattr(getattr(websocket, "request", None), "headers", {}).get("Origin")
+    if origin and origin not in ALLOWED_ORIGINS:
+        await websocket.send(json.dumps({"type": "error", "message": "Browser origin is not allowed."}))
+        return
     if not TOKEN:
         await websocket.send(json.dumps({"type": "error", "message": "WIRECHECK_WIFI_TOKEN is not set."}))
         return
@@ -42,6 +51,9 @@ async def bridge_client(websocket):
     loop = asyncio.get_running_loop()
     target = None
     nonce = int(time.time() * 1000)
+    session = secrets.token_urlsafe(24)
+    authenticated = False
+    await websocket.send(json.dumps({"type": "ready", "session": session}))
 
     async def receive_board():
         while True:
@@ -59,6 +71,10 @@ async def bridge_client(websocket):
                 continue
             kind = message.get("type")
             if kind == "connect":
+                if message.get("session") != session:
+                    await websocket.send(json.dumps({"type": "error", "message": "Invalid bridge session."}))
+                    continue
+                authenticated = True
                 try:
                     host = str(message.get("ip", ""))
                     ipaddress.ip_address(host)
@@ -70,6 +86,9 @@ async def bridge_client(websocket):
                     receiver = asyncio.create_task(receive_board())
                 await websocket.send(json.dumps({"type": "connected", "host": host, "port": UDP_PORT}))
             elif kind == "command":
+                if not authenticated or message.get("session") != session:
+                    await websocket.send(json.dumps({"type": "error", "message": "Bridge session is not authenticated."}))
+                    continue
                 if target is None:
                     await websocket.send(json.dumps({"type": "error", "message": "Connect an ESP32 IP first."}))
                     continue

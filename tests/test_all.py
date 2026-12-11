@@ -15,6 +15,7 @@ from audio_detection import classify_buzzer_audio  # noqa: E402
 from wirecheck_import import document_to_project, parse_wirecheck_text, project_to_document  # noqa: E402
 from rules import command, diagnose, problems, signed_command, validate_project, validate_sample  # noqa: E402
 from station import SIMULATOR, UDP_PORT, WIFI, Station  # noqa: E402
+from logic_analyzer import analyze_capture, parse_capture_bytes  # noqa: E402
 
 OLED, BMP = dict(name="OLED", type="I", arg=60), dict(name="BMP", type="I", arg=118)
 PARTS = [OLED, BMP, dict(name="DHT", type="D", arg=4), dict(name="PIR", type="S", arg=32),
@@ -59,6 +60,10 @@ class Rules(unittest.TestCase):
         self.assertIsNotNone(validate_sample(sample(gpio_pair=dict(result="none", a=16, b=17, agreement=0)), PARTS))
         self.assertIsNotNone(validate_sample(sample(gpio_pair=dict(result="short", a=16, b=16, agreement=100)), PARTS))
         self.assertIsNotNone(validate_sample(dict(sample(), r=[1]), PARTS))
+        rail = dict(vcc_mv=3300, gnd_mv=0, vcc_state="ok", gnd_state="ok")
+        self.assertIsNone(validate_sample(sample(rail=rail), PARTS))
+        self.assertIsNotNone(validate_sample(sample(rail=dict(rail, vcc_state="unsafe")), PARTS))
+        self.assertNotEqual(command(PARTS, 21, 22)[0], command(PARTS, 21, 22, 32, 33)[0])
         wire = signed_command("T 5", "test-secret", 123)
         _, nonce, signature, payload = wire.decode().strip().split(" ", 3)
         expected = hmac.new(b"test-secret", f"{nonce}\n{payload}".encode(), hashlib.sha256).hexdigest()
@@ -78,6 +83,26 @@ class AudioClassifier(unittest.TestCase):
         self.assertEqual(classify_buzzer_audio(active)["status"], "active")
         self.assertEqual(classify_buzzer_audio(silent)["status"], "inconclusive")
         self.assertEqual(classify_buzzer_audio(passive)["label"], "likely passive")
+
+
+class LogicAnalyzer(unittest.TestCase):
+    def test_decoded_i2c_ack_and_missing_address(self):
+        rows = parse_capture_bytes(b"timestamp,address,direction,ack,frequency_hz\n0,0x3c,write,true,100000\n1,0x3c,read,true,100000\n")
+        result = analyze_capture(rows, [0x3C, 0x76])
+        self.assertEqual(result["state"], "check")
+        self.assertEqual(result["acked"], 2)
+        self.assertEqual(result["missing_addresses"], [0x76])
+        self.assertEqual(result["frequency_hz"], 100000)
+
+    def test_sampled_stuck_low_line(self):
+        rows = parse_capture_bytes(b"time,sda,scl\n0,0,1\n1,0,1\n2,0,1\n")
+        result = analyze_capture(rows)
+        self.assertEqual(result["state"], "fault")
+        self.assertTrue(result["line"]["sda_stuck_low"])
+
+    def test_capture_rejects_invalid_address(self):
+        with self.assertRaises(ValueError):
+            parse_capture_bytes(b"timestamp,address\n0,0x00\n")
 
 
 class WirecheckImport(unittest.TestCase):
@@ -109,6 +134,14 @@ def station():
 
 
 class Behaviour(unittest.TestCase):
+    def test_simulator_reports_optional_rail_evidence(self):
+        st = station()
+        st.configure(SIMULATOR, [OLED], 21, 22, 32, 33)
+        time.sleep(1.2)
+        self.assertEqual(st.sample["rail"]["vcc_state"], "ok")
+        self.assertEqual(st.sample["rail"]["gnd_state"], "ok")
+        st.configure(SIMULATOR, [], 21, 22)
+
     def test_pair_rejects_occupied_and_queues_free_pair(self):
         st = station()
         st.configure(SIMULATOR, PARTS, 21, 22)

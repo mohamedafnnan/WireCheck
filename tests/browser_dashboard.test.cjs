@@ -57,7 +57,7 @@ function dashboard() {
     console,
     alert() {},
   };
-  vm.runInNewContext(`${appSource}\nglobalThis.__wirecheck = { state, applyTelemetry, renderTopology, command };`, sandbox);
+  vm.runInNewContext(`${appSource}\nglobalThis.__wirecheck = { state, applyTelemetry, renderTopology, command, analyzeLogicCapture };`, sandbox);
   return { api: sandbox.__wirecheck, elements, window };
 }
 
@@ -174,4 +174,16 @@ test('Three.js view controls call camera zoom and reset APIs', () => {
 
   assert.deepEqual(window.WireCheck3D.zooms, [1, -1]);
   assert.equal(window.WireCheck3D.resets, 1);
+});
+
+test('logic-analyzer capture summarizes hexadecimal I2C addresses and ACKs', () => {
+  const { api } = dashboard();
+  const result = api.analyzeLogicCapture(JSON.stringify([
+    { timestamp: 0, address: '0x3c', direction: 'write', ack: true },
+    { timestamp: 1, address: '0x3c', direction: 'read', ack: true },
+  ]));
+  assert.equal(result.state, 'ok');
+  assert.deepEqual(Array.from(result.addresses), [60]);
+  assert.equal(result.acked, 2);
+  assert.equal(result.nacked, 0);
 });

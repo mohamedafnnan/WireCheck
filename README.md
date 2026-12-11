@@ -52,6 +52,12 @@ Simulation is useful before wiring hardware. It tests the user interface and the
 7. Check the component type and pin in the sidebar before reading the result.
 8. Pull one wire at a time during a controlled test. Record whether WireCheck reports the expected change.
 
+### Optional VCC and ground evidence
+
+The dashboard can request optional rail evidence. For VCC, connect the remote 3.3 V rail through a 100 kOhm / 33 kOhm divider to GPIO32 or GPIO33. The firmware reconstructs the rail voltage using calibrated ADC millivolts. Do not connect an undivided rail to an ESP32 ADC input, and do not use this arrangement for 5 V or mains circuits.
+
+For ground, use the documented current-limited weak-pull sense arrangement and a different ADC pin. A connected path is reported as ground `ok`; an open path is reported as `open`, with intermediate readings reported as `check`. This is ground-presence evidence, not a resistance or milliohm continuity measurement. Exact low-resistance continuity requires controlled current injection and separate Kelvin voltage-sense leads. The detailed method and research sources are in [docs/measurement-method.md](docs/measurement-method.md).
+
 ## Firmware
 
 1. Install Arduino IDE and the `esp32` board package by Espressif. Select **ESP32 Dev Module (classic ESP32)**.
@@ -80,7 +86,7 @@ The browser cannot open arbitrary UDP sockets, so browser Wi-Fi uses the optiona
 WIRECHECK_WIFI_TOKEN=<same-token-as-firmware> .venv/bin/python tools/wirecheck_web_bridge.py
 ```
 
-In the browser dashboard choose **Wi-Fi via local bridge**, enter the ESP32 IP address, and click **Connect**. The bridge listens only on `127.0.0.1`, keeps the token out of the browser, adds HMAC-SHA256 authentication and a monotonic nonce to each command, and forwards telemetry only from the selected ESP32. Stop it with `Ctrl+C` when finished. The browser Wi-Fi path does not weaken or bypass the firmware authentication.
+In the browser dashboard choose **Wi-Fi via local bridge**, enter the ESP32 IP address, and click **Connect**. The bridge listens only on `127.0.0.1`, checks the configured browser Origin, creates a per-WebSocket session token, keeps the Wi-Fi token out of the browser, adds HMAC-SHA256 authentication and a monotonic nonce to each command, and forwards telemetry only from the selected ESP32. Stop it with `Ctrl+C` when finished. The browser Wi-Fi path does not weaken or bypass the firmware authentication.
 
 If Web Serial is unavailable, use the local Streamlit dashboard with USB serial or the existing authenticated Wi-Fi transport. The browser and bridge must still be used only with disconnected, unpowered, current-limited low-voltage wiring.
 
@@ -121,6 +127,14 @@ The Web Serial connection is direct browser-to-USB. Serial data is not sent to G
 6. Configure the board and components and use the dashboard normally. Stop the bridge with `Ctrl+C` when finished.
 
 Troubleshooting: if Web Serial is missing, use desktop Chrome/Edge over HTTPS and ensure no other serial monitor owns the port. If the picker is empty, try a data cable, another USB port, and the correct ESP32 USB driver. If Wi-Fi says the bridge is unavailable, start the bridge first and verify that `websockets` is installed. If it connects but receives no telemetry, verify the IP, same-network status, UDP 4210 firewall rule, firmware token, and board power. Fix authentication failures by correcting local configuration; never disable authentication.
+
+## Logic-analyzer evidence
+
+WireCheck can analyze a vendor-neutral decoded I²C capture. In the Streamlit sidebar, open **Logic analyzer capture** and upload CSV or JSON. A decoded transaction row should contain `timestamp`, `address`, `direction`, and `ack`; a sampled CSV can contain `timestamp`, `sda`, and `scl`. The browser dashboard provides the same offline import in **Pre-deployment test**.
+
+A logic analyzer can show START/STOP activity, addresses, ACK/NACK responses, bus frequency, and stuck lines. It is stronger protocol evidence than a single GPIO reading, but it does not measure ground resistance or prove one individual physical jumper. Connect analyzer ground to the circuit ground, use a 3.3 V-compatible threshold, connect SDA and SCL in parallel, and do not use the analyzer to power the circuit.
+
+The parser and evidence rules are implemented in `logic_analyzer.py`; the capture result is intentionally labeled as bus evidence.
 
 ## What each component can tell you
 

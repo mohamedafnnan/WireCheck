@@ -14,18 +14,23 @@ from tools import wirecheck_web_bridge as bridge  # noqa: E402
 
 
 class FakeWebSocket:
-    def __init__(self, messages):
+    def __init__(self, messages, origin=None):
         self.messages = iter(json.dumps(message) for message in messages)
         self.sent = []
+        self.request = type("Request", (), {"headers": {"Origin": origin} })()
 
     def __aiter__(self):
         return self
 
     async def __anext__(self):
         try:
-            return next(self.messages)
-        except StopIteration:
-            raise StopAsyncIteration
+            value = self.messages.__anext__
+        except AttributeError:
+            try:
+                return next(self.messages)
+            except StopIteration:
+                raise StopAsyncIteration
+        return await value()
 
     async def send(self, message):
         self.sent.append(json.loads(message))
@@ -38,13 +43,20 @@ class BrowserBridgeForwarding(unittest.IsolatedAsyncioTestCase):
         board.bind(("127.0.0.1", 0))
         board.settimeout(2)
         port = board.getsockname()[1]
-        browser = FakeWebSocket([
-            {"type": "connect", "ip": "127.0.0.1"},
-            {"type": "command", "payload": "C 123 21 22 I:60"},
-            {"type": "command", "payload": "P 16 17"},
-        ])
+        browser = FakeWebSocket([])
         try:
             with patch.object(bridge, "TOKEN", token), patch.object(bridge, "UDP_PORT", port):
+                async def messages():
+                    while not browser.sent:
+                        await asyncio.sleep(0)
+                    session = browser.sent[0]["session"]
+                    for message in (
+                        {"type": "connect", "ip": "127.0.0.1", "session": session},
+                        {"type": "command", "payload": "C 123 21 22 I:60", "session": session},
+                        {"type": "command", "payload": "P 16 17", "session": session},
+                    ):
+                        yield json.dumps(message)
+                browser.messages = messages()
                 await bridge.bridge_client(browser)
             packets = [board.recvfrom(2048)[0].decode().strip() for _ in range(2)]
         finally:
@@ -66,6 +78,12 @@ class BrowserBridgeForwarding(unittest.IsolatedAsyncioTestCase):
         self.assertLess(nonces[0], nonces[1])
         self.assertIn({"type": "connected", "host": "127.0.0.1", "port": port}, browser.sent)
         self.assertNotIn(token, json.dumps(browser.sent))
+
+    async def test_command_without_session_is_rejected(self):
+        browser = FakeWebSocket([{"type": "command", "payload": "T 1"}])
+        with patch.object(bridge, "TOKEN", "secret"):
+            await bridge.bridge_client(browser)
+        self.assertTrue(any("not authenticated" in item.get("message", "") for item in browser.sent))
 
 
 if __name__ == "__main__":

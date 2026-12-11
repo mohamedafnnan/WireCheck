@@ -80,6 +80,10 @@ def document_to_project(document):
             raise ValueError(f"components[{index}] needs an address" if kind == "I" else f"components[{index}] needs gpio")
         parts.append({"name": name.strip(), "type": kind, "arg": _int(value, f"components[{index}] value")})
     project = {"sda": sda, "scl": scl, "parts": parts}
+    if "vcc_sense" in board:
+        project["vcc_sense"] = _int(board["vcc_sense"], "board.vcc_sense") if board["vcc_sense"] is not None else None
+    if "gnd_sense" in board:
+        project["gnd_sense"] = _int(board["gnd_sense"], "board.gnd_sense") if board["gnd_sense"] is not None else None
     errors = validate_project(project)
     if errors:
         raise ValueError("; ".join(errors))
@@ -106,4 +110,9 @@ def project_to_document(project):
         item = {"name": part["name"], "kind": reverse[part["type"]]}
         item["address" if part["type"] == "I" else "gpio"] = hex(part["arg"]) if part["type"] == "I" else part["arg"]
         components.append(item)
-    return {"format": FORMAT, "version": VERSION, "board": {"sda": project["sda"], "scl": project["scl"]}, "components": components}
+    board = {"sda": project["sda"], "scl": project["scl"]}
+    if project.get("vcc_sense") is not None:
+        board["vcc_sense"] = project["vcc_sense"]
+    if project.get("gnd_sense") is not None:
+        board["gnd_sense"] = project["gnd_sense"]
+    return {"format": FORMAT, "version": VERSION, "board": board, "components": components}

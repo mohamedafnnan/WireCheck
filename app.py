@@ -16,9 +16,10 @@ from station import SIM_STATES, SIMULATOR, WIFI, Station, ports
 from audio_detection import classify_buzzer_audio
 from buzzer_audio import buzzer_audio
 from wirecheck_import import parse_wirecheck_bytes, project_to_document
+from logic_analyzer import analyze_capture, parse_capture_bytes
 
 SAVED = Path(__file__).with_name("components.json")
-DEFAULT = dict(sda=21, scl=22, parts=[dict(name="OLED", type="I", arg=0x3C),
+DEFAULT = dict(sda=21, scl=22, vcc_sense=None, gnd_sense=None, parts=[dict(name="OLED", type="I", arg=0x3C),
                                       dict(name="Buzzer", type="Z", arg=25)])
 COLOURS = {"ok": "#2e9e5b", "fault": "#d64545", "check": "#d99a00", "unknown": "#8a8f98"}
 LABELS = {"ok": "OK", "fault": "FAULT", "check": "check", "unknown": "not known"}
@@ -221,6 +222,16 @@ with st.sidebar:
             if value != project[key]:
                 project[key] = value
                 save()
+    with st.expander("Optional VCC and ground sense"):
+        st.caption("Requires an external VCC resistor divider and a weak-pull ground sense connection. This reports rail evidence, not milliohm continuity.")
+        for key, label in (("vcc_sense", "VCC ADC sense"), ("gnd_sense", "Ground ADC sense")):
+            choices = [None] + [pin for pin in (32, 33) if pin not in {project.get("sda"), project.get("scl")}]
+            current = project.get(key)
+            value = st.selectbox(label, choices, index=choices.index(current) if current in choices else 0,
+                                 format_func=lambda pin: "Not configured" if pin is None else f"GPIO{pin}", key=f"sense-{key}")
+            if value != current:
+                project[key] = value
+                save()
     with st.expander("Export pinout"):
         rows = pinout_rows()
         st.download_button("Download pinout (.md)", pinout_markdown(rows), "wirecheck_pinout.md", "text/markdown", on_click="ignore")
@@ -239,12 +250,24 @@ with st.sidebar:
             except (ValueError, UnicodeDecodeError) as exc:
                 st.error(f"Import rejected: {exc}")
         st.download_button("Download current AI artifact (.json)", json.dumps(project_to_document(project), indent=2), "wirecheck.project.json", "application/json", on_click="ignore")
+    with st.expander("Logic analyzer capture"):
+        st.caption("Upload decoded I²C CSV/JSON or sampled CSV with timestamp, SDA, and SCL columns. The result is bus evidence, not proof of one physical jumper.")
+        capture_file = st.file_uploader("Capture file", type=["csv", "json"], key="logic-analyzer-capture")
+        if capture_file is not None:
+            try:
+                capture_rows = parse_capture_bytes(capture_file.getvalue())
+                expected = [part["arg"] for part in parts if part["type"] == "I"]
+                st.session_state.logic_capture = analyze_capture(capture_rows, expected)
+                st.session_state.logic_capture_rows = capture_rows
+            except ValueError as exc:
+                st.session_state.logic_capture = None
+                st.error(f"Capture rejected: {exc}")
 
 errors = problems(parts, project["sda"], project["scl"])
 if errors:
     st.error("; ".join(errors))
     st.stop()
-station.configure(port, parts, project["sda"], project["scl"])
+station.configure(port, parts, project["sda"], project["scl"], project.get("vcc_sense"), project.get("gnd_sense"))
 
 if port == SIMULATOR:
     with st.sidebar:
@@ -269,6 +292,21 @@ def live_view():
     if station.error:
         st.error(f"Connection problem: {station.error}")
     view = station.view()
+    rail = station.sample.get("rail") if station.sample else None
+    if rail:
+        st.info(f"Rail evidence · VCC: {rail.get('vcc_state', 'unknown')} ({rail.get('vcc_mv', -1)} mV) · "
+                f"Ground path: {rail.get('gnd_state', 'unknown')} ({rail.get('gnd_mv', -1)} mV). "
+                "Ground is a weak-pull presence check, not a resistance measurement.")
+    capture = st.session_state.get("logic_capture")
+    if capture:
+        state_label = {"ok": "Bus evidence OK", "fault": "Bus fault evidence", "check": "Bus needs checking", "unknown": "Not enough analyzer evidence"}[capture["state"]]
+        st.subheader("Logic-analyzer evidence")
+        st.write(f"**{state_label}** · {capture['transactions']} decoded transaction(s) · "
+                 f"{capture['acked']} ACK · {capture['nacked']} NACK · "
+                 f"addresses: {', '.join(hex(a) for a in capture['addresses']) or 'none'}")
+        if capture.get("frequency_hz"):
+            st.caption(f"Average decoded bus frequency: {capture['frequency_hz']:.0f} Hz")
+        st.caption(capture["explanation"])
     cols = st.columns(4)
     for col, state, label in zip(cols, ["ok", "fault", "check", "unknown"],
                                  ["Working", "Faulty", "Need your check", "Not known"]):

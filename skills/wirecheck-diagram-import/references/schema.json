@@ -14,7 +14,9 @@
       "required": ["sda", "scl"],
       "properties": {
         "sda": {"type": "integer", "enum": [4,5,13,14,15,16,17,18,19,21,22,23,25,26,27,32,33]},
-        "scl": {"type": "integer", "enum": [4,5,13,14,15,16,17,18,19,21,22,23,25,26,27,32,33]}
+        "scl": {"type": "integer", "enum": [4,5,13,14,15,16,17,18,19,21,22,23,25,26,27,32,33]},
+        "vcc_sense": {"type": ["integer", "null"], "enum": [32,33,null]},
+        "gnd_sense": {"type": ["integer", "null"], "enum": [32,33,null]}
       }
     },
     "components": {

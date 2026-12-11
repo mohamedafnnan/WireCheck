@@ -36,6 +36,7 @@ struct LineProbe {
 Part parts[MAX_PARTS];
 int partCount = 0;
 int sdaPin = 21, sclPin = 22;
+int vccSensePin = -1, gndSensePin = -1;
 long configId = 0;
 unsigned long lastReport = 0;
 unsigned long dhtRead[MAX_PARTS];
@@ -48,6 +49,10 @@ bool usablePin(int pin) {
   const int supported[] = {4, 5, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33};
   for (int candidate : supported) if (candidate == pin) return true;
   return false;
+}
+
+bool usableSensePin(int pin) {
+  return pin == 32 || pin == 33;
 }
 
 bool knownType(char type) {
@@ -150,6 +155,26 @@ int readDhtFrame(int pin) {
   return checksum == data[4] ? DHT_OK : DHT_BAD_CHECKSUM;
 }
 
+int readSenseMillivolts(int pin) {
+  if (!usableSensePin(pin)) return -1;
+  analogSetPinAttenuation(pin, ADC_11db);
+  return analogReadMilliVolts(pin);
+}
+
+const char *vccState(int mv) {
+  if (mv < 0) return "unknown";
+  if (mv < 2800) return "low";
+  if (mv <= 3600) return "ok";
+  return "high";
+}
+
+const char *gndState(int mv) {
+  if (mv < 0) return "unknown";
+  if (mv <= 300) return "ok";
+  if (mv >= 1200) return "open";
+  return "check";
+}
+
 void drive(int index) {
   if (index < 0 || index >= partCount) return;
   if (parts[index].type != 'Z' && parts[index].type != 'O') return;
@@ -215,8 +240,11 @@ void probeBuzzer(int index) {
   pinMode(pin, INPUT);
 }
 
-bool validConfiguration(Part *candidate, int count, int sda, int scl) {
+bool validConfiguration(Part *candidate, int count, int sda, int scl, int vccSense, int gndSense) {
   if (count < 0 || count > MAX_PARTS || !usablePin(sda) || !usablePin(scl) || sda == scl) return false;
+  if ((vccSense != -1 && !usableSensePin(vccSense)) || (gndSense != -1 && !usableSensePin(gndSense))) return false;
+  if (vccSense != -1 && gndSense != -1 && vccSense == gndSense) return false;
+  if (vccSense == sda || vccSense == scl || gndSense == sda || gndSense == scl) return false;
   for (int i = 0; i < count; ++i) {
     if (!knownType(candidate[i].type)) return false;
     if (candidate[i].type == 'I') {
@@ -224,7 +252,8 @@ bool validConfiguration(Part *candidate, int count, int sda, int scl) {
       for (int j = 0; j < i; ++j)
         if (candidate[j].type == 'I' && candidate[j].arg == candidate[i].arg) return false;
     } else {
-      if (!usablePin(candidate[i].arg) || candidate[i].arg == sda || candidate[i].arg == scl) return false;
+      if (!usablePin(candidate[i].arg) || candidate[i].arg == sda || candidate[i].arg == scl ||
+          candidate[i].arg == vccSense || candidate[i].arg == gndSense) return false;
       for (int j = 0; j < i; ++j)
         if (candidate[j].type != 'I' && candidate[j].arg == candidate[i].arg) return false;
     }
@@ -246,17 +275,22 @@ void apply(char *line) {
   if (sscanf(line, "C %ld %d %d %n", &id, &sda, &scl, &used) < 3) return;
   Part candidate[MAX_PARTS];
   int count = 0;
+  int nextVccSense = -1, nextGndSense = -1;
   for (char *item = strtok(line + used, ";\r\n"); item && count < MAX_PARTS;
        item = strtok(nullptr, ";\r\n")) {
     char type;
     int arg;
     if (sscanf(item, "%c:%d", &type, &arg) != 2) return;
+    if (type == 'V') { nextVccSense = arg; continue; }
+    if (type == 'G') { nextGndSense = arg; continue; }
     candidate[count++] = {type, arg};
   }
-  if (!validConfiguration(candidate, count, sda, scl)) return;
+  if (!validConfiguration(candidate, count, sda, scl, nextVccSense, nextGndSense)) return;
   configId = id;
   sdaPin = sda;
   sclPin = scl;
+  vccSensePin = nextVccSense;
+  gndSensePin = nextGndSense;
   partCount = count;
   for (int i = 0; i < partCount; ++i) {
     parts[i] = candidate[i];
@@ -343,15 +377,23 @@ void loop() {
   String pairTelemetry = pairRequested ? probePair(pairA, pairB) :
                          "{\"result\":\"none\",\"a\":-1,\"b\":-1,\"agreement\":0}";
   pairRequested = false;
+  int vccMv = vccSensePin >= 0 ? (readSenseMillivolts(vccSensePin) * 403 / 100) : -1;
+  int gndMv = -1;
+  if (gndSensePin >= 0) {
+    pinMode(gndSensePin, INPUT_PULLUP);
+    gndMv = readSenseMillivolts(gndSensePin);
+    pinMode(gndSensePin, INPUT);
+  }
   char out[1500];
   snprintf(out, sizeof(out),
-           "{\"cfg\":%ld,\"sda\":%d,\"scl\":%d,\"found\":[%s],\"reversed\":[%s],\"r\":[%s],\"line\":{\"sda_drive_low\":%d,\"scl_drive_low\":%d,\"sda_released_high\":%d,\"scl_released_high\":%d,\"sda_external_high\":%d,\"scl_external_high\":%d},\"gpio_pair\":%s}",
+           "{\"cfg\":%ld,\"sda\":%d,\"scl\":%d,\"found\":[%s],\"reversed\":[%s],\"r\":[%s],\"line\":{\"sda_drive_low\":%d,\"scl_drive_low\":%d,\"sda_released_high\":%d,\"scl_released_high\":%d,\"sda_external_high\":%d,\"scl_external_high\":%d},\"rail\":{\"vcc_mv\":%d,\"vcc_state\":\"%s\",\"gnd_mv\":%d,\"gnd_state\":\"%s\"},\"gpio_pair\":%s}",
            configId,
            sdaProbe.releasedHigh, sclProbe.releasedHigh,
            found.c_str(), reversed.c_str(), results.c_str(),
            sdaProbe.driveLow, sclProbe.driveLow,
            sdaProbe.releasedHigh, sclProbe.releasedHigh,
-           sdaProbe.externalHigh, sclProbe.externalHigh, pairTelemetry.c_str());
+           sdaProbe.externalHigh, sclProbe.externalHigh,
+           vccMv, vccState(vccMv), gndMv, gndState(gndMv), pairTelemetry.c_str());
   Serial.println(out);
   if (wifiConfigured) {
     if (dashboardIp == IPAddress(0, 0, 0, 0)) udp.beginPacket(WiFi.broadcastIP(), UDP_PORT);
