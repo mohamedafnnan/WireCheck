@@ -146,6 +146,16 @@ test('browser 3D view loads the CC0 GLB through locally bundled Three.js and GLT
   assert.ok(gltf.nodes.some(node => node.name === 'ESP32 DevKit board' && node.extras?.license === 'CC0-1.0'));
 });
 
+test('dashboard local stylesheets, scripts, and icon all exist', () => {
+  const html = fs.readFileSync(path.join(root, 'site', 'index.html'), 'utf8');
+  const assets = Array.from(html.matchAll(/(?:href|src)="([^"?#]+\.(?:css|js|svg))"/g), match => match[1]);
+  assert.ok(assets.length > 0);
+  for (const asset of assets) {
+    assert.doesNotMatch(asset, /^https?:/);
+    assert.ok(fs.existsSync(path.join(root, 'site', asset)), `missing local asset: ${asset}`);
+  }
+});
+
 test('mobile topology keeps eight component cards within the responsive stage', () => {
   const { api, elements } = dashboard();
   const stage = elements.get('topology-stage');
