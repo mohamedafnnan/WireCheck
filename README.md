@@ -4,12 +4,9 @@ WireCheck is a small ESP32 and Python system for checking electronics wiring. It
 
 ## Run the dashboard
 
-```bash
-pip install -r requirements.txt
-streamlit run app.py
-```
+New to Python? Start with [Easiest setup for beginners](#easiest-setup-for-beginners) near the bottom of this page. It tells you exactly what to click and what to type.
 
-Open the local address printed by Streamlit. Add components in the sidebar. They are saved in `components.json`. Start with **Simulator** if you do not have the ESP32 connected.
+After setup, open the local web address printed by Streamlit. Add components in the sidebar. Start with **Simulator** if you do not have an ESP32 connected.
 
 ## The dashboard tabs
 
@@ -188,121 +185,143 @@ If the AI platform does not accept `.skill` archives, upload `wirecheck-diagram-
 
 The skill does not install firmware or grant hardware access. Upload the ESP32 firmware separately through Arduino IDE after installing the Espressif ESP32 board package, and keep Wi-Fi secrets local.
 
-## Beginner quick start: exactly where to run each step
+## Easiest setup for beginners
 
-The commands below are terminal commands. Run them in a terminal on the computer where the WireCheck project is stored. Do not paste them into the AI chat, the browser address bar, or the Streamlit page.
+You do not need an ESP32 to try WireCheck. You can run it in **Simulator** mode on your computer.
 
-### Step 1: Open the project folder
+### What you need
 
-**Run in Terminal 1.** On Linux or macOS, enter:
+- A computer.
+- Internet access for the first setup.
+- Python 3.11 or newer.
+- The WireCheck project folder.
 
-```bash
-cd /home/ubuntu/wirecheck_continue/wirecheck_i2c
-```
+Ask an adult or a teacher to help install Python if you are not allowed to install programs.
 
-On Windows, open PowerShell and enter the equivalent folder path where you copied the project, for example:
+### Step 1: Download WireCheck
 
-```powershell
-cd C:\path\to\wirecheck_i2c
-```
+1. Open the [WireCheck GitHub page](https://github.com/mohamedafnnan/Continuity).
+2. Click the green **Code** button.
+3. Click **Download ZIP**.
+4. Open the downloaded ZIP file.
+5. Click **Extract all**.
+6. Open the new `Continuity-main` folder.
+7. Open the `wirecheck_i2c` folder inside it.
 
-### Step 2: Create the Python environment
+This is the **project folder**. Keep this folder open.
 
-**Still in Terminal 1, from the project folder**, run this once:
+### Step 2: Install Python
 
-```bash
-python3 -m venv .venv
-```
+1. Open [python.org/downloads](https://www.python.org/downloads/).
+2. Download Python 3.11 or newer.
+3. Run the installer.
+4. On Windows, tick **Add Python to PATH** before clicking **Install**.
 
-If Windows does not recognize `python3`, use:
+### Step 3: Open a terminal in the project folder
+
+A terminal is a window where you type commands. Do not type these commands into the web browser.
+
+- **Windows:** right-click an empty place inside the `wirecheck_i2c` folder, then choose **Open in Terminal**.
+- **macOS:** open Terminal, type `cd ` with a space, drag the `wirecheck_i2c` folder into the Terminal window, then press **Enter**.
+- **Linux:** right-click the `wirecheck_i2c` folder and choose **Open in Terminal**.
+
+The terminal should now be inside the `wirecheck_i2c` folder.
+
+### Step 4: Make a private Python workspace
+
+Copy and run **one** command. If you use Windows, run the Windows command.
+
+**Windows:**
 
 ```powershell
 py -3 -m venv .venv
 ```
 
-### Step 3: Install Python packages
-
-**Still in Terminal 1, from the project folder**, run:
-
-Linux/macOS:
+**macOS or Linux:**
 
 ```bash
-.venv/bin/pip install -r requirements.txt
+python3 -m venv .venv
 ```
 
-Windows PowerShell:
+### Step 5: Install the needed parts
+
+**Windows:**
 
 ```powershell
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-### Step 4: Start WireCheck
-
-**Still in Terminal 1, from the project folder**, run:
-
-Linux/macOS:
+**macOS or Linux:**
 
 ```bash
-.venv/bin/streamlit run app.py
+.venv/bin/python -m pip install -r requirements.txt
 ```
 
-Windows PowerShell:
+Wait until the command finishes.
+
+### Step 6: Start WireCheck
+
+**Windows:**
 
 ```powershell
-.venv\Scripts\streamlit.exe run app.py
+.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-Keep this terminal open. Streamlit prints a local URL such as `http://localhost:8501`. Open that URL in a web browser.
-
-### Step 5: Upload the AI skill
-
-**Run this step in the AI coding tool's web or desktop interface, not in the terminal.** Upload `wirecheck-diagram-import.skill` using the tool's **Upload skill**, **Add skill**, or **Import skill** button. If that tool does not accept `.skill`, use `wirecheck-diagram-import.md` as the skill instructions.
-
-In the AI chat, ask it to generate the code first. Then ask it to invoke the WireCheck Diagram Import skill and create `wirecheck.project.json`.
-
-### Step 6: Import the generated project into WireCheck
-
-**Run this step in the WireCheck browser page.** In the left sidebar:
-
-1. Open **Import AI-generated wiring**.
-2. Click **Browse files** or the file-upload control.
-3. Select `wirecheck.project.json` from your computer.
-4. Click **Import into dashboard**.
-5. Open **Live wiring**, **3D wiring**, or **Pre-deployment test** to see the imported project.
-
-You may also upload a `.md` or `.txt` file if it contains one fenced `json` block with the artifact. Do not upload the AI's source-code file as the project artifact.
-
-### Step 7: Run the tests
-
-**Open Terminal 2** so the running dashboard in Terminal 1 can stay open. In Terminal 2, go to the project folder first:
+**macOS or Linux:**
 
 ```bash
-cd /home/ubuntu/wirecheck_continue/wirecheck_i2c
+.venv/bin/python -m streamlit run app.py
 ```
 
-Then run the full Python tests:
+The terminal will show a web address. It usually looks like this:
+
+```text
+http://localhost:8501
+```
+
+Hold `Ctrl` and click that address. You can also copy it and paste it into your web browser.
+
+### Step 7: Try the simulator
+
+1. In WireCheck, choose **Simulator**.
+2. Add a component in the left sidebar.
+3. Open **Live wiring**.
+4. Try the **Simulate faults** controls.
+
+You can use the simulator without an ESP32. Simulator results are for learning and UI testing. They do not test a real wire.
+
+### Step 8: Stop the program
+
+When you are finished, go back to the terminal window and press **Ctrl+C** once. The browser page can then be closed.
+
+### Optional: import a project made by an AI
+
+1. Upload `wirecheck-diagram-import.skill` to your AI coding tool.
+2. Ask the AI to write the code first.
+3. Ask it to create a `wirecheck.project.json` file.
+4. In WireCheck, open **Import AI-generated wiring** in the left sidebar.
+5. Choose the JSON file.
+6. Click **Import into dashboard**.
+
+The AI file describes a logical wiring plan. It does not give the AI access to your computer or ESP32.
+
+### Optional: run the tests
+
+Open a second terminal in the project folder. Keep the first terminal running WireCheck. Then run:
+
+**Windows:**
+
+```powershell
+.venv\Scripts\python.exe -m unittest discover tests -v
+```
+
+**macOS or Linux:**
 
 ```bash
 .venv/bin/python -m unittest discover tests -v
 ```
 
-Then run the Python syntax check:
-
-```bash
-.venv/bin/python -m py_compile app.py station.py rules.py audio_detection.py buzzer_audio.py wirecheck_import.py tests/test_all.py
-```
-
-To validate an AI artifact specifically, run this **from the project folder in Terminal 2**:
-
-```bash
-.venv/bin/python skills/wirecheck-diagram-import/scripts/validate_wirecheck.py wirecheck.project.example.json
-```
-
-The expected result is `valid wirecheck.project v1`.
-
-### Step 8: Stop WireCheck
-
-When finished, return to **Terminal 1** and press `Ctrl+C`. This stops the local Streamlit server. It does not erase your project or uploaded artifact.
+You should see `OK` at the end.
 
 ## Multi-channel continuity tester review
 
