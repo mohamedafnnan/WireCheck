@@ -200,12 +200,12 @@ Ask an adult or a teacher to help install Python if you are not allowed to insta
 
 ### Step 1: Download WireCheck
 
-1. Open the [WireCheck GitHub page](https://github.com/mohamedafnnan/Continuity).
+1. Open the [WireCheck GitHub page](https://github.com/mohamedafnnan/WireCheck).
 2. Click the green **Code** button.
 3. Click **Download ZIP**.
 4. Open the downloaded ZIP file.
 5. Click **Extract all**.
-6. Open the new `Continuity-main` folder.
+6. Open the new `WireCheck-main` folder.
 7. Open the `wirecheck_i2c` folder inside it.
 
 This is the **project folder**. Keep this folder open.
