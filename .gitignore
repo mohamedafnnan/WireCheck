@@ -3,3 +3,4 @@ __pycache__/
 *.pyc
 *.db
 components.json
+firmware/wirecheck_i2c/wirecheck_secrets.h

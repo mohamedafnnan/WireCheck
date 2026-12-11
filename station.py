@@ -1,5 +1,6 @@
 """Talks to the board (USB, Wi-Fi or simulator), tracks each component and stores history."""
 import json
+import os
 import socket
 import sqlite3
 import threading
@@ -10,7 +11,7 @@ from pathlib import Path
 import serial
 from serial.tools import list_ports
 
-from rules import command, diagnose
+from rules import command, diagnose, signed_command, validate_sample
 
 SIMULATOR = "Simulator (no hardware)"
 WIFI = "Wi-Fi (over the air)"
@@ -30,8 +31,10 @@ def ports():
 
 
 class Station:
-    def __init__(self, db=DB):
+    def __init__(self, db=DB, auth_token=None):
         self.db = str(db)
+        self.auth_token = os.environ.get("WIRECHECK_WIFI_TOKEN", "") if auth_token is None else auth_token
+        self.command_nonce = int(time.time() * 1000)
         self._sql("CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at REAL,"
                   " component TEXT, code TEXT, title TEXT, fix TEXT)")
         self._sql("CREATE TABLE IF NOT EXISTS tests(id INTEGER PRIMARY KEY, at REAL,"
@@ -52,12 +55,15 @@ class Station:
         return self._sql(f"SELECT * FROM {table} ORDER BY id DESC")
 
     def clear(self):
-        self._sql("DELETE FROM events")
-        self._sql("DELETE FROM tests")
+        with self.lock:
+            with closing(sqlite3.connect(self.db, timeout=5)) as db, db:
+                db.execute("DELETE FROM events")
+                db.execute("DELETE FROM tests")
 
     def _reset(self):
         self.sample, self.sample_at, self.since = None, 0.0, time.time()
         self.status, self.pending, self.history = {}, {}, {}
+        self.sim = {}
         self.confirmed, self.buttons, self.test, self.board_ip = {}, {}, None, None
         self.outbox = []
 
@@ -114,9 +120,14 @@ class Station:
             s["sda"], s["scl"], s["found"], s["reversed"]
         except (ValueError, KeyError, TypeError):
             return None
+        expected_cfg = command(self.parts, self.sda, self.scl)[0]
+        if isinstance(cfg_id, int) and cfg_id != expected_cfg:
+            return False
+        if isinstance(results, list) and len(results) != len(self.parts):
+            return False
+        if validate_sample(s, self.parts):
+            return None
         with self.lock:
-            if cfg_id != command(self.parts, self.sda, self.scl)[0] or len(results) != len(self.parts):
-                return False
             self.sample, self.sample_at = s, time.time()
             self._evaluate(new_sample=True)
         return True
@@ -201,14 +212,26 @@ class Station:
             r = []
             for p, s in zip(self.parts, sim):
                 if p["type"] == "D":
-                    r.append(0 if s == "Disconnected" else 84)
+                    r.append(-1 if s == "Disconnected" else 1)
                 elif p["type"] == "S":
                     r.append(-1 if s == "Signal wire pulled" else 1)
                 else:
                     r.append(int(s == "Pressed"))
             self.handle_line(json.dumps(dict(cfg=command(self.parts, self.sda, self.scl)[0],
                                              sda=sda, scl=scl, found=found,
-                                             reversed=reversed_, r=r)))
+                                             reversed=reversed_, r=r,
+                                             line=dict(sda_drive_low=1, scl_drive_low=1,
+                                                       sda_released_high=sda, scl_released_high=scl))))
+
+    def _encode_command(self, message):
+        """Authenticate Wi-Fi commands; USB serial remains local and unauthenticated."""
+        if self.port != WIFI:
+            return message
+        if not self.auth_token:
+            self.error = "Wi-Fi commands are disabled: set WIRECHECK_WIFI_TOKEN"
+            return None
+        self.command_nonce = max(self.command_nonce + 1, int(time.time() * 1000))
+        return signed_command(message.decode().rstrip("\r\n"), self.auth_token, self.command_nonce)
 
     def _take_outbox(self):
         with self.lock:
@@ -235,17 +258,22 @@ class Station:
                         link.settimeout(0.5)
                     if board:
                         for message in self._take_outbox():
-                            link.sendto(message, board)
+                            encoded = self._encode_command(message)
+                            if encoded:
+                                link.sendto(encoded, board)
                     try:
                         data, sender = link.recvfrom(2048)
                         accepted = self.handle_packet(data, sender[0])
                         if accepted is not None:
                             board = sender
                         if accepted is False:
-                            link.sendto(command(self.parts, self.sda, self.scl)[1].encode(), sender)
+                            encoded = self._encode_command(command(self.parts, self.sda, self.scl)[1].encode())
+                            if encoded:
+                                link.sendto(encoded, sender)
                     except socket.timeout:
                         pass
-                    self.error = ""
+                    if self.auth_token:
+                        self.error = ""
                 else:
                     if not link:
                         link, link_port = serial.Serial(self.port, 115200, timeout=0.5), self.port

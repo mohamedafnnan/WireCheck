@@ -1,5 +1,7 @@
 """python -m unittest discover tests   (the serial test needs Linux or macOS)"""
 import json
+import hashlib
+import hmac
 import os
 import socket
 import sys
@@ -9,7 +11,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from rules import command, diagnose, problems  # noqa: E402
+from rules import command, diagnose, problems, signed_command, validate_project, validate_sample  # noqa: E402
 from station import SIMULATOR, UDP_PORT, WIFI, Station  # noqa: E402
 
 OLED, BMP = dict(name="OLED", type="I", arg=60), dict(name="BMP", type="I", arg=118)
@@ -17,7 +19,7 @@ PARTS = [OLED, BMP, dict(name="DHT", type="D", arg=4), dict(name="PIR", type="S"
          dict(name="Btn", type="B", arg=13), dict(name="Buzz", type="Z", arg=25)]
 
 
-def sample(sda=1, scl=1, found=(60, 118), rev=(), r=(0, 0, 84, 1, 0, 0), parts=PARTS):
+def sample(sda=1, scl=1, found=(60, 118), rev=(), r=(0, 0, 1, 1, 0, 0), parts=PARTS):
     return dict(cfg=command(parts, 21, 22)[0], sda=sda, scl=scl, found=list(found),
                 reversed=list(rev), r=list(r))
 
@@ -33,10 +35,10 @@ class Rules(unittest.TestCase):
         self.assertEqual(codes(found=[118], rev=[60])[0], "SWAPPED")
         self.assertEqual(codes(found=[61])[0], "WRONG_ADDRESS")
         self.assertEqual(codes(found=[])[0], "NO_REPLY")
-        self.assertEqual(codes(sda=0)[0], "SDA_FAULT")
-        self.assertEqual(codes(scl=0)[0], "SCL_FAULT")
-        self.assertEqual(codes(sda=0, scl=0)[0], "NO_POWER")
-        self.assertEqual(codes(r=(0, 0, 0, -1, 1, 0))[2:5], ["DHT_SILENT", "SIGNAL_FLOATING", "PRESSED"])
+        self.assertEqual(codes(sda=0)[0], "SDA_LOW")
+        self.assertEqual(codes(scl=0)[0], "SCL_LOW")
+        self.assertEqual(codes(sda=0, scl=0)[0], "BUS_LOW")
+        self.assertEqual(codes(r=(0, 0, 1, -1, 1, 0))[2:5], ["OK", "SIGNAL_FLOATING", "PRESSED"])
         self.assertEqual({d["code"] for d in diagnose(PARTS, None, 9)}, {"BOARD_SILENT"})
 
     def test_setup_mistakes(self):
@@ -45,9 +47,20 @@ class Rules(unittest.TestCase):
                     dict(name="OLED", type="O", arg=26)):
             self.assertTrue(problems(PARTS + [bad], 21, 22), bad)
 
+    def test_input_validation_and_authentication(self):
+        self.assertEqual(validate_project(dict(sda=21, scl=22, parts=PARTS)), [])
+        self.assertTrue(validate_project(dict(sda=21, scl=21, parts=PARTS)))
+        self.assertTrue(validate_project(dict(sda=21, scl=22, parts=[dict(name="x", type="Q", arg=4)])))
+        self.assertIsNone(validate_sample(sample(), PARTS))
+        self.assertIsNotNone(validate_sample(dict(sample(), r=[1]), PARTS))
+        wire = signed_command("T 5", "test-secret", 123)
+        _, nonce, signature, payload = wire.decode().strip().split(" ", 3)
+        expected = hmac.new(b"test-secret", f"{nonce}\n{payload}".encode(), hashlib.sha256).hexdigest()
+        self.assertEqual(signature, expected)
+
 
 def station():
-    return Station(Path(tempfile.mkdtemp()) / "t.db")
+    return Station(Path(tempfile.mkdtemp()) / "t.db", auth_token="test-secret")
 
 
 class Behaviour(unittest.TestCase):
@@ -104,7 +117,11 @@ class FakeWifiBoard(unittest.TestCase):
         time.sleep(0.8)
         old = dict(cfg=0, sda=0, scl=0, found=[], reversed=[], r=[])
         board.sendto(json.dumps(old).encode(), ("127.0.0.1", UDP_PORT))
-        self.assertEqual(board.recvfrom(300)[0].decode(), command(PARTS, 21, 22)[1])
+        wire = board.recvfrom(300)[0].decode().strip()
+        _, nonce, signature, payload = wire.split(" ", 3)
+        expected = hmac.new(b"test-secret", f"{nonce}\n{payload}".encode(), hashlib.sha256).hexdigest()
+        self.assertEqual(signature, expected)
+        self.assertEqual(payload + "\n", command(PARTS, 21, 22)[1])
         for _ in range(2):
             board.sendto(json.dumps(sample()).encode(), ("127.0.0.1", UDP_PORT))
             time.sleep(0.3)

@@ -1,86 +1,187 @@
-// WireCheck probe for the classic ESP32 DevKit. Reports over USB (115200) and Wi-Fi (UDP).
-// No need to edit this per project: the dashboard sends the list of components.
-//   "C <id> <sda> <scl> I:60;D:4;S:32;B:13;Z:25;O:26"  set the components
-//   "T <index>"                                        switch on one output so you can check it
+// WireCheck probe for a classic ESP32 DevKit.
+// USB commands are local. Wi-Fi commands must be HMAC-SHA256 authenticated.
+// Create wirecheck_secrets.h beside this file with:
+//   #define WIRECHECK_AUTH_TOKEN "a-long-random-secret"
+#include <Arduino.h>
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <Wire.h>
+#include "mbedtls/md.h"
 
-// Your 2.4 GHz hotspot (the ESP32 cannot join 5 GHz). Leave the name empty for USB only.
-const char *WIFI_NAME = "";
-const char *WIFI_PASSWORD = "";
-const int UDP_PORT = 4210;
-WiFiUDP udp;
+#if __has_include("wirecheck_secrets.h")
+#include "wirecheck_secrets.h"
+#else
+#define WIRECHECK_AUTH_TOKEN "CHANGE_ME"
+#define WIRECHECK_WIFI_NAME ""
+#define WIRECHECK_WIFI_PASSWORD ""
+#endif
 
+const uint16_t UDP_PORT = 4210;
 const int MAX_PARTS = 8;
-struct Part { char type; int arg; };  // arg: I2C address for 'I', otherwise the pin
-Part parts[MAX_PARTS];
-int partCount = 0, sdaPin = 21, sclPin = 22;
-long configId = 0;
-int dhtEdges[MAX_PARTS];
-unsigned long dhtRead[MAX_PARTS];
+const int DHT_OK = 1;
+const int DHT_TIMEOUT = -1;
+const int DHT_BAD_CHECKSUM = -2;
 
-bool usable(int p) {
-  const int ok[] = {4, 5, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33};
-  for (int x : ok) if (x == p) return true;
+WiFiUDP udp;
+IPAddress dashboardIp;
+bool wifiConfigured = false;
+unsigned long long lastNonce = 0;
+
+struct Part { char type; int arg; };
+struct LineProbe {
+  bool driveLow;
+  bool releasedHigh;
+  bool externalHigh;
+};
+Part parts[MAX_PARTS];
+int partCount = 0;
+int sdaPin = 21, sclPin = 22;
+long configId = 0;
+unsigned long lastReport = 0;
+unsigned long dhtRead[MAX_PARTS];
+int dhtResult[MAX_PARTS];
+
+bool usablePin(int pin) {
+  const int supported[] = {4, 5, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33};
+  for (int candidate : supported) if (candidate == pin) return true;
   return false;
 }
 
-bool wifiUp() {
-  return WiFi.status() == WL_CONNECTED;
+bool knownType(char type) {
+  return type == 'I' || type == 'D' || type == 'S' || type == 'B' || type == 'Z' || type == 'O';
 }
 
-// A connected, powered line beats the ESP32's weak pull-down, so it reads HIGH.
-bool pulledUp(int pin) {
-  pinMode(pin, INPUT_PULLDOWN);
-  delay(5);
-  return digitalRead(pin) == HIGH;
+bool constantTimeEqual(const String &a, const String &b) {
+  if (a.length() != b.length()) return false;
+  uint8_t different = 0;
+  for (size_t i = 0; i < a.length(); ++i) different |= (uint8_t)(a[i] ^ b[i]);
+  return different == 0;
 }
 
-// Nothing connected: the pin simply follows whichever internal resistor is on.
-bool floating(int pin) {
-  bool low = !pulledUp(pin);
-  pinMode(pin, INPUT_PULLUP);
-  delay(5);
-  bool high = digitalRead(pin) == HIGH;
+String hmacHex(const String &message) {
+  const mbedtls_md_info_t *info = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+  unsigned char digest[32];
+  mbedtls_md_hmac(info,
+                  (const unsigned char *)WIRECHECK_AUTH_TOKEN,
+                  strlen(WIRECHECK_AUTH_TOKEN),
+                  (const unsigned char *)message.c_str(), message.length(), digest);
+  const char hex[] = "0123456789abcdef";
+  String result;
+  result.reserve(64);
+  for (unsigned char byte : digest) {
+    result += hex[byte >> 4];
+    result += hex[byte & 15];
+  }
+  return result;
+}
+
+bool verifyAuthenticated(char *line, char **payloadOut) {
+  if (strncmp(line, "A ", 2) != 0 || !strcmp(WIRECHECK_AUTH_TOKEN, "CHANGE_ME")) return false;
+  char *nonceText = line + 2;
+  char *separator = strchr(nonceText, ' ');
+  if (!separator) return false;
+  *separator = 0;
+  char *signature = separator + 1;
+  separator = strchr(signature, ' ');
+  if (!separator) return false;
+  *separator = 0;
+  char *payload = separator + 1;
+  unsigned long long nonce = strtoull(nonceText, nullptr, 10);
+  if (!nonce || nonce <= lastNonce || strlen(signature) != 64) return false;
+  String signedMessage = String(nonceText) + "\n" + String(payload);
+  if (!constantTimeEqual(String(signature), hmacHex(signedMessage))) return false;
+  lastNonce = nonce;
+  *payloadOut = payload;
+  return true;
+}
+
+LineProbe probeLine(int pin) {
+  LineProbe result;
   pinMode(pin, INPUT);
-  return low && high;
+  delayMicroseconds(20);
+  result.externalHigh = digitalRead(pin) == HIGH;
+  pinMode(pin, INPUT_PULLUP);
+  delayMicroseconds(20);
+  result.releasedHigh = digitalRead(pin) == HIGH;
+  pinMode(pin, OUTPUT_OPEN_DRAIN);
+  digitalWrite(pin, LOW);
+  delayMicroseconds(20);
+  result.driveLow = digitalRead(pin) == LOW;
+  digitalWrite(pin, HIGH);  // release the open-drain output
+  pinMode(pin, INPUT);
+  return result;
 }
 
-// A DHT11/22 answers a start pulse with a burst of about 80 level changes.
-int dhtPulse(int pin) {
+String scan(int sda, int scl) {
+  String found;
+  Wire.begin(sda, scl);
+  Wire.setClock(100000);
+  Wire.setTimeOut(8);
+  for (int address = 1; address < 127; ++address) {
+    Wire.beginTransmission(address);
+    if (Wire.endTransmission() == 0) {
+      if (found.length()) found += ",";
+      found += address;
+    }
+  }
+  Wire.end();
+  return found;
+}
+
+int readDhtFrame(int pin) {
+  uint8_t data[5] = {0, 0, 0, 0, 0};
   pinMode(pin, OUTPUT);
   digitalWrite(pin, LOW);
-  delay(20);
+  delay(20);  // valid for DHT11 and DHT22 start signals
   pinMode(pin, INPUT_PULLUP);
-  int edges = 0, last = digitalRead(pin);
-  unsigned long start = micros();
-  while (micros() - start < 8000) {
-    int now = digitalRead(pin);
-    if (now != last) { edges++; last = now; }
+  delayMicroseconds(30);
+  if (!pulseIn(pin, LOW, 120) || !pulseIn(pin, HIGH, 120)) return DHT_TIMEOUT;
+  for (int bit = 0; bit < 40; ++bit) {
+    if (!pulseIn(pin, LOW, 120)) return DHT_TIMEOUT;
+    unsigned long highWidth = pulseIn(pin, HIGH, 150);
+    if (!highWidth) return DHT_TIMEOUT;
+    data[bit / 8] <<= 1;
+    if (highWidth > 40) data[bit / 8] |= 1;
   }
-  return edges;
+  uint8_t checksum = (uint8_t)(data[0] + data[1] + data[2] + data[3]);
+  return checksum == data[4] ? DHT_OK : DHT_BAD_CHECKSUM;
 }
 
 void drive(int index) {
   if (index < 0 || index >= partCount) return;
+  if (parts[index].type != 'Z' && parts[index].type != 'O') return;
   int pin = parts[index].arg;
-  if (parts[index].type == 'Z') {         // buzzer: 2 kHz tone for 1 s (passive or active)
-    pinMode(pin, OUTPUT);
-    for (int i = 0; i < 2000; i++) {
+  pinMode(pin, OUTPUT);
+  if (parts[index].type == 'Z') {
+    for (int i = 0; i < 1000; ++i) {
       digitalWrite(pin, HIGH); delayMicroseconds(250);
-      digitalWrite(pin, LOW);  delayMicroseconds(250);
-    }
-  } else if (parts[index].type == 'O') {  // LED or relay module: three slow blinks
-    pinMode(pin, OUTPUT);
-    for (int i = 0; i < 3; i++) {
-      digitalWrite(pin, HIGH); delay(400);
-      digitalWrite(pin, LOW);  delay(400);
+      digitalWrite(pin, LOW); delayMicroseconds(250);
     }
   } else {
-    return;
+    for (int i = 0; i < 3; ++i) {
+      digitalWrite(pin, HIGH); delay(250);
+      digitalWrite(pin, LOW); delay(250);
+    }
   }
+  digitalWrite(pin, LOW);
   pinMode(pin, INPUT);
+}
+
+bool validConfiguration(Part *candidate, int count, int sda, int scl) {
+  if (count < 0 || count > MAX_PARTS || !usablePin(sda) || !usablePin(scl) || sda == scl) return false;
+  for (int i = 0; i < count; ++i) {
+    if (!knownType(candidate[i].type)) return false;
+    if (candidate[i].type == 'I') {
+      if (candidate[i].arg < 1 || candidate[i].arg > 126) return false;
+      for (int j = 0; j < i; ++j)
+        if (candidate[j].type == 'I' && candidate[j].arg == candidate[i].arg) return false;
+    } else {
+      if (!usablePin(candidate[i].arg) || candidate[i].arg == sda || candidate[i].arg == scl) return false;
+      for (int j = 0; j < i; ++j)
+        if (candidate[j].type != 'I' && candidate[j].arg == candidate[i].arg) return false;
+    }
+  }
+  return true;
 }
 
 void apply(char *line) {
@@ -88,109 +189,110 @@ void apply(char *line) {
   long id;
   if (sscanf(line, "T %d", &index) == 1) { drive(index); return; }
   if (sscanf(line, "C %ld %d %d %n", &id, &sda, &scl, &used) < 3) return;
-  if (!usable(sda) || !usable(scl) || sda == scl) return;
-  sdaPin = sda;
-  sclPin = scl;
-  configId = id;
-  partCount = 0;
-  for (char *item = strtok(line + used, ";\r\n"); item && partCount < MAX_PARTS;
-       item = strtok(NULL, ";\r\n")) {
+  Part candidate[MAX_PARTS];
+  int count = 0;
+  for (char *item = strtok(line + used, ";\r\n"); item && count < MAX_PARTS;
+       item = strtok(nullptr, ";\r\n")) {
     char type;
     int arg;
-    if (sscanf(item, "%c:%d", &type, &arg) != 2) continue;
-    if (type == 'I' ? (arg < 1 || arg > 126) : !usable(arg)) continue;
-    parts[partCount] = {type, arg};
-    dhtRead[partCount] = 0;
-    dhtEdges[partCount] = -1;
-    partCount++;
+    if (sscanf(item, "%c:%d", &type, &arg) != 2) return;
+    candidate[count++] = {type, arg};
+  }
+  if (!validConfiguration(candidate, count, sda, scl)) return;
+  configId = id;
+  sdaPin = sda;
+  sclPin = scl;
+  partCount = count;
+  for (int i = 0; i < partCount; ++i) {
+    parts[i] = candidate[i];
+    dhtRead[i] = 0;
+    dhtResult[i] = DHT_TIMEOUT;
+    if (parts[i].type == 'B') pinMode(parts[i].arg, INPUT_PULLUP);
   }
 }
 
 void readCommands() {
-  static char buffer[200];
+  static char buffer[240];
   if (Serial.available()) {
     int n = Serial.readBytesUntil('\n', buffer, sizeof(buffer) - 1);
     buffer[n] = 0;
     apply(buffer);
   }
-  if (wifiUp() && udp.parsePacket()) {
-    int n = udp.read(buffer, sizeof(buffer) - 1);
-    if (n > 0) {
-      buffer[n] = 0;
-      apply(buffer);
+  if (wifiConfigured) {
+    int packetSize = udp.parsePacket();
+    if (packetSize) {
+      IPAddress sender = udp.remoteIP();
+      int n = udp.read(buffer, sizeof(buffer) - 1);
+      if (n > 0) {
+        buffer[n] = 0;
+        char *payload = nullptr;
+        if (verifyAuthenticated(buffer, &payload)) {
+          dashboardIp = sender;
+          apply(payload);
+        }
+      }
     }
   }
-}
-
-String scan(int sda, int scl) {
-  String found = "";
-  Wire.begin(sda, scl);
-  Wire.setTimeOut(20);
-  for (int a = 1; a < 127; a++) {
-    Wire.beginTransmission(a);
-    if (Wire.endTransmission() == 0) {
-      if (found.length()) found += ",";
-      found += a;
-    }
-  }
-  Wire.end();
-  return found;
 }
 
 void setup() {
   Serial.begin(115200);
   Serial.setTimeout(50);
-  if (strlen(WIFI_NAME)) {
+  if (strlen(WIRECHECK_WIFI_NAME) && strcmp(WIRECHECK_AUTH_TOKEN, "CHANGE_ME")) {
     WiFi.mode(WIFI_STA);
-    WiFi.begin(WIFI_NAME, WIFI_PASSWORD);  // connects in the background; USB works meanwhile
+    WiFi.begin(WIRECHECK_WIFI_NAME, WIRECHECK_WIFI_PASSWORD);
     udp.begin(UDP_PORT);
+    wifiConfigured = true;
   }
 }
 
 void loop() {
   readCommands();
-
-  bool i2c = false;
-  for (int i = 0; i < partCount; i++) if (parts[i].type == 'I') i2c = true;
-  bool sda = false, scl = false;
-  String found = "", reversed = "";
-  if (i2c) {
-    sda = pulledUp(sdaPin);
-    scl = pulledUp(sclPin);
-    if (sda && scl) {
+  bool hasI2c = false;
+  for (int i = 0; i < partCount; ++i) if (parts[i].type == 'I') hasI2c = true;
+  LineProbe sdaProbe = {true, true, true};
+  LineProbe sclProbe = {true, true, true};
+  String found, reversed;
+  if (hasI2c) {
+    sdaProbe = probeLine(sdaPin);
+    sclProbe = probeLine(sclPin);
+    if (sdaProbe.driveLow && sclProbe.driveLow && sdaProbe.releasedHigh && sclProbe.releasedHigh) {
       found = scan(sdaPin, sclPin);
-      reversed = scan(sclPin, sdaPin);  // devices that only answer here have swapped wires
+      reversed = scan(sclPin, sdaPin);
     }
   }
-
-  String results = "";
-  for (int i = 0; i < partCount; i++) {
-    int pin = parts[i].arg, value = 0;
+  String results;
+  for (int i = 0; i < partCount; ++i) {
+    int value = 0;
     if (parts[i].type == 'D') {
-      if (!dhtRead[i] || millis() - dhtRead[i] > 2500) {  // DHT sensors need a rest
-        dhtEdges[i] = dhtPulse(pin);
+      if (!dhtRead[i] || millis() - dhtRead[i] > 2500) {
+        dhtResult[i] = readDhtFrame(parts[i].arg);
         dhtRead[i] = millis();
       }
-      value = dhtEdges[i];
+      value = dhtResult[i];
     } else if (parts[i].type == 'S') {
-      if (floating(pin)) value = -1;
-      else value = (pin == 32 || pin == 33) ? analogRead(pin) : digitalRead(pin);
+      pinMode(parts[i].arg, INPUT);
+      value = (parts[i].arg == 32 || parts[i].arg == 33) ? analogRead(parts[i].arg) : digitalRead(parts[i].arg);
     } else if (parts[i].type == 'B') {
-      pinMode(pin, INPUT_PULLUP);
-      delay(2);
-      value = digitalRead(pin) == LOW;
+      pinMode(parts[i].arg, INPUT_PULLUP);
+      value = digitalRead(parts[i].arg) == LOW;
     }
     if (i) results += ",";
     results += value;
   }
-
-  char out[1200];
+  char out[1500];
   snprintf(out, sizeof(out),
-           "{\"cfg\":%ld,\"sda\":%d,\"scl\":%d,\"found\":[%s],\"reversed\":[%s],\"r\":[%s]}",
-           configId, sda, scl, found.c_str(), reversed.c_str(), results.c_str());
+           "{\"cfg\":%ld,\"sda\":%d,\"scl\":%d,\"found\":[%s],\"reversed\":[%s],\"r\":[%s],\"line\":{\"sda_drive_low\":%d,\"scl_drive_low\":%d,\"sda_released_high\":%d,\"scl_released_high\":%d,\"sda_external_high\":%d,\"scl_external_high\":%d}}",
+           configId,
+           sdaProbe.releasedHigh, sclProbe.releasedHigh,
+           found.c_str(), reversed.c_str(), results.c_str(),
+           sdaProbe.driveLow, sclProbe.driveLow,
+           sdaProbe.releasedHigh, sclProbe.releasedHigh,
+           sdaProbe.externalHigh, sclProbe.externalHigh);
   Serial.println(out);
-  if (wifiUp()) {
-    udp.beginPacket(WiFi.broadcastIP(), UDP_PORT);  // no need to know the laptop's address
+  if (wifiConfigured) {
+    if (dashboardIp == IPAddress(0, 0, 0, 0)) udp.beginPacket(WiFi.broadcastIP(), UDP_PORT);
+    else udp.beginPacket(dashboardIp, UDP_PORT);
     udp.print(out);
     udp.endPacket();
   }

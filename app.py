@@ -1,5 +1,6 @@
 """WireCheck dashboard.  Run:  streamlit run app.py"""
 import json
+import os
 import time
 from pathlib import Path
 
@@ -7,7 +8,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from rules import MAX_PARTS, PINS, TYPES, problems
+from rules import MAX_PARTS, PINS, TYPES, problems, validate_project
 from station import SIM_STATES, SIMULATOR, WIFI, Station, ports
 
 SAVED = Path(__file__).with_name("components.json")
@@ -27,12 +28,22 @@ def get_station():
 
 station = get_station()
 if "project" not in st.session_state:
+    load_warning = ""
     try:
-        st.session_state.project = json.loads(SAVED.read_text())
+        candidate = json.loads(SAVED.read_text())
+        errors = validate_project(candidate)
+        if errors:
+            raise ValueError("; ".join(errors))
+        st.session_state.project = candidate
     except (OSError, ValueError):
         st.session_state.project = json.loads(json.dumps(DEFAULT))
+        load_warning = "Saved components.json was invalid, so WireCheck loaded the safe default project."
+    st.session_state.load_warning = load_warning
 project = st.session_state.project
 parts = project["parts"]
+
+if st.session_state.get("load_warning"):
+    st.warning(st.session_state.load_warning)
 
 
 def clock(ts):
@@ -40,7 +51,16 @@ def clock(ts):
 
 
 def save():
-    SAVED.write_text(json.dumps(project, indent=2))
+    errors = validate_project(project)
+    if errors:
+        st.error("Cannot save project: " + "; ".join(errors))
+        return False
+    try:
+        SAVED.write_text(json.dumps(project, indent=2))
+    except OSError as exc:
+        st.error(f"Cannot save components.json: {exc}")
+        return False
+    return True
 
 
 def where(d):
@@ -77,6 +97,8 @@ with st.sidebar:
     st.button("Refresh ports", width="stretch")
     if port == WIFI:
         st.caption(f"Board: {station.board_ip or 'waiting...'} · same hotspot as this laptop")
+        if not os.environ.get("WIRECHECK_WIFI_TOKEN"):
+            st.error("Wi-Fi commands disabled. Set WIRECHECK_WIFI_TOKEN before connecting.")
 
     st.header("Components")
     for i, p in enumerate(parts):
