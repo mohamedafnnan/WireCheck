@@ -2,7 +2,7 @@
 
 WireCheck is a small ESP32 and Python system for checking electronics wiring. It can use real readings from an ESP32 or safe simulated readings on a laptop. The dashboard shows the state of every component and gives a likely reason when a connection needs attention.
 
-Open the public [WireCheck browser dashboard](https://mohamedafnnan.github.io/WireCheck/) to use the same five-tab workflow in Simulator mode: Live wiring, 3D wiring, Pre-deployment test, History and report, and Firmware code. The browser dashboard does not connect to USB or Wi-Fi hardware; use the local Streamlit dashboard for real ESP32 transport.
+Open the public [WireCheck browser dashboard](https://mohamedafnnan.github.io/WireCheck/) to use the same five-tab workflow: Live wiring, 3D wiring, Pre-deployment test, History and report, and Firmware code. It supports Simulator mode, direct USB hardware through Web Serial, and authenticated Wi-Fi hardware through the optional localhost bridge.
 
 ## Run the dashboard
 
@@ -13,12 +13,12 @@ After setup, open the local web address printed by Streamlit. Add components in 
 ## The dashboard tabs
 
 - **Live wiring** shows cards and a 2D wiring overview. It refreshes once each second.
-- **3D wiring** shows the ESP32, shared power and I²C rails, component nodes, and every diagnosed connection. Drag to rotate, scroll to zoom, and hover over a wire for its name and state.
+- **3D wiring** is a Wokwi-inspired dark-grid workspace with an angled ESP32 DevKit, pin headers, component cards, and colored signal wires. Drag to pan and use the zoom buttons. It is a logical wiring map, not a camera image or physical breadboard measurement.
 - **Pre-deployment test** runs a 10-second check for components that can be switched or pressed.
 - **History and report** stores events and lets you download JSON and CSV files.
 - **Firmware code** shows the actual ESP32 `.ino` file. Click the copy button on the code box, or download the file for Arduino IDE.
 
-The 3D view is a logical wiring map. It explains which signals the software is checking. It is not a camera image and it does not claim that wires have an exact physical breadboard position. Green means OK, red means a fault, amber means the user should check it, and grey means the board has not supplied enough information.
+The 3D view explains which signals the software is checking. Green means OK, red means a fault, amber means the user should check it, and grey means the board has not supplied enough information. Its Wokwi-like appearance is for familiar visualization; it does not claim that wires have an exact physical breadboard position.
 
 ## How the software works, step by step
 
@@ -83,6 +83,44 @@ WIRECHECK_WIFI_TOKEN=<same-token-as-firmware> .venv/bin/python tools/wirecheck_w
 In the browser dashboard choose **Wi-Fi via local bridge**, enter the ESP32 IP address, and click **Connect**. The bridge listens only on `127.0.0.1`, keeps the token out of the browser, adds HMAC-SHA256 authentication and a monotonic nonce to each command, and forwards telemetry only from the selected ESP32. Stop it with `Ctrl+C` when finished. The browser Wi-Fi path does not weaken or bypass the firmware authentication.
 
 If Web Serial is unavailable, use the local Streamlit dashboard with USB serial or the existing authenticated Wi-Fi transport. The browser and bridge must still be used only with disconnected, unpowered, current-limited low-voltage wiring.
+
+### Browser hardware setup, step by step
+
+#### USB serial with Web Serial
+
+1. Use a Chromium-based desktop browser such as Google Chrome or Microsoft Edge. Web Serial is not available in Safari, Firefox, iOS browsers, or most mobile browsers.
+2. Open the deployed HTTPS dashboard at <https://mohamedafnnan.github.io/WireCheck/>. Do not open it as a local `file://` URL.
+3. In Arduino IDE, install Espressif's classic ESP32 board package, open `firmware/wirecheck_i2c/wirecheck_i2c.ino`, select **ESP32 Dev Module**, select the correct USB port, and upload the firmware. Close Arduino Serial Monitor and any other program using the port.
+4. Connect the ESP32 with a data-capable USB cable. A charge-only cable will not appear in the browser port picker.
+5. In the WireCheck sidebar, choose **USB serial (Web Serial)** and click **Connect**. Select the ESP32 USB/serial device in the browser picker. The dashboard opens it at 115200 baud, matching the firmware.
+6. Configure the same SDA, SCL, and components that are connected to the board. The dashboard sends the configuration after connecting. Use **Live wiring**, **Test**, and **Pre-deployment test** as appropriate.
+7. Watch the connection note and telemetry-driven status cards. If the board is unplugged, reconnect it and click **Connect** again. Close the tab or unplug the board to release the port.
+
+The Web Serial connection is direct browser-to-USB. Serial data is not sent to GitHub Pages or stored by the site. The browser still cannot identify every physical VCC, GND, jumper, or sensor fault, so status is diagnostic evidence rather than proof of a specific wire.
+
+#### Wi-Fi through the local bridge
+
+1. Configure the ESP32 Wi-Fi credentials and `WIRECHECK_AUTH_TOKEN` in the ignored local `wirecheck_secrets.h`. The token must match the bridge but is never entered into the webpage.
+2. From the repository root, install dependencies in a virtual environment:
+
+   ```bash
+   python3 -m venv .venv
+   .venv/bin/pip install -r requirements.txt
+   ```
+
+3. Start the local bridge and keep this terminal open:
+
+   ```bash
+   WIRECHECK_WIFI_TOKEN='<same-token-as-firmware>' \
+     .venv/bin/python tools/wirecheck_web_bridge.py
+   ```
+
+   It listens only on `127.0.0.1:8765`; it is not a public server. Never paste the real token into a webpage, README, issue, screenshot, shell history, or commit.
+4. Put the computer and ESP32 on the same Wi-Fi network and note the ESP32's local IP. Allow authenticated UDP traffic on port 4210 in the local firewall if prompted.
+5. In the browser choose **Wi-Fi via local bridge**, enter the ESP32 IP address, and click **Connect**. The bridge adds the existing HMAC-SHA256 signature and monotonic nonce before forwarding commands to the selected ESP32.
+6. Configure the board and components and use the dashboard normally. Stop the bridge with `Ctrl+C` when finished.
+
+Troubleshooting: if Web Serial is missing, use desktop Chrome/Edge over HTTPS and ensure no other serial monitor owns the port. If the picker is empty, try a data cable, another USB port, and the correct ESP32 USB driver. If Wi-Fi says the bridge is unavailable, start the bridge first and verify that `websockets` is installed. If it connects but receives no telemetry, verify the IP, same-network status, UDP 4210 firewall rule, firmware token, and board power. Fix authentication failures by correcting local configuration; never disable authentication.
 
 ## What each component can tell you
 
