@@ -14,6 +14,7 @@ After setup, open the local web address printed by Streamlit. Add components in 
 - **3D wiring** shows the ESP32, shared power and I²C rails, component nodes, and every diagnosed connection. Drag to rotate, scroll to zoom, and hover over a wire for its name and state.
 - **Pre-deployment test** runs a 10-second check for components that can be switched or pressed.
 - **History and report** stores events and lets you download JSON and CSV files.
+- **Firmware code** shows the actual ESP32 `.ino` file. Click the copy button on the code box, or download the file for Arduino IDE.
 
 The 3D view is a logical wiring map. It explains which signals the software is checking. It is not a camera image and it does not claim that wires have an exact physical breadboard position. Green means OK, red means a fault, amber means the user should check it, and grey means the board has not supplied enough information.
 
@@ -184,6 +185,16 @@ Open the local Streamlit URL. The **Import AI-generated wiring** panel is in the
 If the AI platform does not accept `.skill` archives, upload `wirecheck-diagram-import.md` or paste the contents of `wirecheck-diagram-import.txt` as a reusable instruction. `wirecheck-diagram-import.json` is a machine-readable manifest; it is not the project artifact to upload into the dashboard.
 
 The skill does not install firmware or grant hardware access. Upload the ESP32 firmware separately through Arduino IDE after installing the Espressif ESP32 board package, and keep Wi-Fi secrets local.
+
+## Copy the firmware from the dashboard
+
+1. Start WireCheck using the beginner steps below.
+2. Click the **Firmware code** tab at the top.
+3. Read the code if you want to learn how the ESP32 works.
+4. Click the copy button in the top-right corner of the code box to copy all the code.
+5. Paste it into Arduino IDE, or click **Download firmware (.ino)** to save it first.
+
+The dashboard shows the tracked file `firmware/wirecheck_i2c/wirecheck_i2c.ino`. It does not show `wirecheck_secrets.h`, Wi-Fi passwords, authentication tokens, local databases, or other private files.
 
 ## Easiest setup for beginners
 

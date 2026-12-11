@@ -24,6 +24,7 @@ COLOURS = {"ok": "#2e9e5b", "fault": "#d64545", "check": "#d99a00", "unknown": "
 LABELS = {"ok": "OK", "fault": "FAULT", "check": "check", "unknown": "not known"}
 KNOWN = {"OLED": "0x3C", "BMP280": "0x76", "MPU6050": "0x68", "Other": ""}
 MODEL = Path(__file__).with_name("assets") / "esp32-devkit-board.glb"
+FIRMWARE = Path(__file__).with_name("firmware") / "wirecheck_i2c" / "wirecheck_i2c.ino"
 
 st.set_page_config(page_title="WireCheck", layout="wide")
 
@@ -259,7 +260,8 @@ if port == SIMULATOR:
     st.warning("SIMULATION: these readings do not come from real hardware.")
 if not parts:
     st.info("No components are configured. The safe GPIO-pair screening test remains available in the Pre-deployment test tab.")
-live, topology, test, history = st.tabs(["Live wiring", "3D wiring", "Pre-deployment test", "History and report"])
+live, topology, test, history, firmware = st.tabs(
+    ["Live wiring", "3D wiring", "Pre-deployment test", "History and report", "Firmware code"])
 
 
 @st.fragment(run_every=1)
@@ -387,6 +389,19 @@ def history_view():
         st.rerun(scope="fragment")
 
 
+def firmware_view():
+    st.write("This is the ESP32 firmware stored in the project. You can copy it into Arduino IDE.")
+    st.caption("The code shown here is the tracked .ino file. Wi-Fi credentials stay in your local, ignored wirecheck_secrets.h file and are not shown here.")
+    try:
+        source = FIRMWARE.read_text(encoding="utf-8")
+    except OSError as exc:
+        st.error(f"Firmware file could not be opened: {exc}")
+        return
+    st.download_button(
+        "Download firmware (.ino)", source, "wirecheck_i2c.ino", "text/plain", on_click="ignore")
+    st.code(source, language="cpp", line_numbers=True)
+
+
 with live:
     live_view()
 with topology:
@@ -395,3 +410,5 @@ with test:
     test_view()
 with history:
     history_view()
+with firmware:
+    firmware_view()
