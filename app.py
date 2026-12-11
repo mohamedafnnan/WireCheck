@@ -1,0 +1,225 @@
+"""WireCheck dashboard.  Run:  streamlit run app.py"""
+import json
+import time
+from pathlib import Path
+
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+from rules import MAX_PARTS, PINS, TYPES, problems
+from station import SIM_STATES, SIMULATOR, WIFI, Station, ports
+
+SAVED = Path(__file__).with_name("components.json")
+DEFAULT = dict(sda=21, scl=22, parts=[dict(name="OLED", type="I", arg=0x3C),
+                                      dict(name="Buzzer", type="Z", arg=25)])
+COLOURS = {"ok": "#2e9e5b", "fault": "#d64545", "check": "#d99a00", "unknown": "#8a8f98"}
+LABELS = {"ok": "OK", "fault": "FAULT", "check": "check", "unknown": "not known"}
+KNOWN = {"OLED": "0x3C", "BMP280": "0x76", "MPU6050": "0x68", "Other": ""}
+
+st.set_page_config(page_title="WireCheck", layout="wide")
+
+
+@st.cache_resource
+def get_station():
+    return Station()
+
+
+station = get_station()
+if "project" not in st.session_state:
+    try:
+        st.session_state.project = json.loads(SAVED.read_text())
+    except (OSError, ValueError):
+        st.session_state.project = json.loads(json.dumps(DEFAULT))
+project = st.session_state.project
+parts = project["parts"]
+
+
+def clock(ts):
+    return time.strftime("%H:%M:%S", time.localtime(ts))
+
+
+def save():
+    SAVED.write_text(json.dumps(project, indent=2))
+
+
+def where(d):
+    if d["type"] == "I":
+        return f"{hex(d['arg'])} on GPIO{project['sda']}/{project['scl']}"
+    return f"GPIO{d['arg']}"
+
+
+def overview_figure(view):
+    n = max(len(view), 1)
+    fig = go.Figure()
+    fig.add_shape(type="rect", x0=0, x1=1.2, y0=0.4, y1=n + 0.6, line=dict(color="#4a5568", width=2),
+                  fillcolor="rgba(120,130,150,0.12)")
+    fig.add_annotation(x=0.6, y=(n + 1) / 2, text="<b>ESP32</b>", showarrow=False)
+    for i, d in enumerate(view):
+        y, colour = n - i, COLOURS[d["state"]]
+        fig.add_trace(go.Scatter(x=[1.2, 4], y=[y, y], mode="lines", hoverinfo="skip",
+                                 line=dict(color=colour, width=6,
+                                           dash="solid" if d["state"] == "ok" else "dash")))
+        fig.add_shape(type="rect", x0=4, x1=6, y0=y - 0.35, y1=y + 0.35,
+                      line=dict(color=colour, width=3))
+        fig.add_annotation(x=5, y=y, text=f"<b>{d['name']}</b>", showarrow=False)
+        fig.add_annotation(x=2.6, y=y + 0.27, text=f"{where(d)} · {LABELS[d['state']]}",
+                           showarrow=False, font=dict(color=colour))
+    fig.update_layout(height=90 + 85 * n, margin=dict(l=0, r=0, t=0, b=0), showlegend=False,
+                      xaxis=dict(visible=False, range=[-0.1, 6.1], fixedrange=True),
+                      yaxis=dict(visible=False, range=[0.3, n + 0.7], fixedrange=True))
+    return fig
+
+
+with st.sidebar:
+    st.header("Board")
+    port = st.selectbox("Connection", ports())
+    st.button("Refresh ports", width="stretch")
+    if port == WIFI:
+        st.caption(f"Board: {station.board_ip or 'waiting...'} · same hotspot as this laptop")
+
+    st.header("Components")
+    for i, p in enumerate(parts):
+        a, b = st.columns([4, 1])
+        a.write(f"**{p['name']}** · " + (hex(p["arg"]) if p["type"] == "I" else f"GPIO{p['arg']}"))
+        if b.button("✕", key=f"del-{i}", help=f"Remove {p['name']}"):
+            parts.pop(i)
+            save()
+            st.rerun()
+
+    with st.expander("Add a component", expanded=not parts):
+        kind = st.selectbox("Type", list(TYPES), format_func=lambda k: TYPES[k][0])
+        if kind == "I":
+            preset = st.selectbox("Device", list(KNOWN))
+            name = st.text_input("Name", "My device" if preset == "Other" else preset, key=f"n-{preset}")
+            text = st.text_input("Address (hex)", KNOWN[preset], key=f"a-{preset}")
+            try:
+                arg = int(text, 16)
+            except ValueError:
+                arg = None
+        else:
+            name = st.text_input("Name", TYPES[kind][0].split(" (")[0], key=f"n-{kind}")
+            used = {p["arg"] for p in parts if p["type"] != "I"} | {project["sda"], project["scl"]}
+            arg = st.selectbox("Signal pin", [p for p in PINS if p not in used])
+        if st.button("Add", type="primary", width="stretch", disabled=len(parts) >= MAX_PARTS):
+            new = dict(name=name.strip(), type=kind, arg=arg)
+            found = (["Enter a name and a valid address"] if not new["name"] or arg is None
+                     else problems(parts + [new], project["sda"], project["scl"]))
+            if found:
+                st.error("; ".join(found))
+            else:
+                parts.append(new)
+                save()
+                st.rerun()
+
+    with st.expander("I2C bus pins"):
+        for key, label in (("sda", "SDA pin"), ("scl", "SCL pin")):
+            value = st.selectbox(label, PINS, index=PINS.index(project[key]))
+            if value != project[key]:
+                project[key] = value
+                save()
+
+errors = problems(parts, project["sda"], project["scl"])
+if errors:
+    st.error("; ".join(errors))
+    st.stop()
+station.configure(port, parts, project["sda"], project["scl"])
+
+if port == SIMULATOR:
+    with st.sidebar:
+        st.header("Simulate faults")
+        for p in parts:
+            if p["type"] in SIM_STATES:
+                station.sim[p["name"]] = st.selectbox(p["name"], SIM_STATES[p["type"]],
+                                                      key=f"sim-{p['name']}-{p['type']}")
+
+st.title("WireCheck")
+st.caption("Add your components and see which connection is not working.")
+if port == SIMULATOR:
+    st.warning("SIMULATION: these readings do not come from real hardware.")
+if not parts:
+    st.info("Add a component in the sidebar to start.")
+    st.stop()
+live, test, history = st.tabs(["Live wiring", "Pre-deployment test", "History and report"])
+
+
+@st.fragment(run_every=1)
+def live_view():
+    if station.error:
+        st.error(f"Connection problem: {station.error}")
+    view = station.view()
+    cols = st.columns(4)
+    for col, state, label in zip(cols, ["ok", "fault", "check", "unknown"],
+                                 ["Working", "Faulty", "Need your check", "Not known"]):
+        col.metric(label, sum(d["state"] == state for d in view))
+    st.plotly_chart(overview_figure(view), width="stretch", config={"displayModeBar": False})
+    for i, d in enumerate(view):
+        with st.container(border=True):
+            st.markdown(f"**{d['name']}** · {where(d)}")
+            {"ok": st.success, "fault": st.error, "check": st.warning,
+             "unknown": st.info}[d["state"]](d["title"])
+            if d["type"] == "I" and d["wires"]:
+                st.write(" · ".join(f"{w}: {LABELS[s]}" for w, s in d["wires"].items()))
+            if d["fix"]:
+                st.write(d["fix"])
+            if station.unstable(d["name"]):
+                st.warning("Readings keep changing: probably a loose wire.")
+            if d["type"] in "ZO":
+                a, b, c = st.columns(3)
+                if a.button("Test", key=f"t-{i}", width="stretch"):
+                    station.trigger(i)
+                if b.button("It worked", key=f"y-{i}", width="stretch"):
+                    station.confirm(d["name"], True)
+                    st.rerun(scope="fragment")
+                if c.button("Nothing happened", key=f"x-{i}", width="stretch"):
+                    station.confirm(d["name"], False)
+                    st.rerun(scope="fragment")
+
+
+@st.fragment(run_every=1)
+def test_view():
+    st.write("Watches every self-checking component for 10 seconds; each reading must be good. "
+             "Check buzzers, LEDs and buttons on the Live tab first, or the result is INCOMPLETE.")
+    t = station.test
+    running = bool(t and not t["done"])
+    if st.button("Run 10-second test", type="primary", disabled=running):
+        station.start_test()
+        st.rerun(scope="fragment")
+    if running:
+        st.progress(max(0.0, min(1.0, 1 - (t["end"] - time.time()) / 10)), "Testing...")
+    elif t:
+        r = t["done"]
+        {"PASS": st.success, "FAIL": st.error, "INCOMPLETE": st.warning}[r["result"]](
+            f"Result: {r['result']}")
+        st.dataframe(pd.DataFrame(r["details"].items(), columns=["Component", "Result"]),
+                     hide_index=True, width="stretch")
+    rows = station.rows("tests")
+    if rows:
+        st.markdown("**Past tests**")
+        st.dataframe(pd.DataFrame([dict(r, at=clock(r["at"])) for r in rows]),
+                     hide_index=True, width="stretch")
+
+
+@st.fragment(run_every=2)
+def history_view():
+    events, tests = station.rows("events"), station.rows("tests")
+    if events:
+        st.dataframe(pd.DataFrame([dict(r, at=clock(r["at"])) for r in events]),
+                     hide_index=True, width="stretch")
+    a, b, c = st.columns(3)
+    a.download_button("JSON report", lambda: json.dumps(
+        dict(project=project, events=events, tests=tests), indent=2),
+        "wirecheck_report.json", "application/json", on_click="ignore")
+    b.download_button("CSV of events", lambda: pd.DataFrame(events).to_csv(index=False),
+                      "wirecheck_events.csv", "text/csv", on_click="ignore")
+    if c.button("Clear history"):
+        station.clear()
+        st.rerun(scope="fragment")
+
+
+with live:
+    live_view()
+with test:
+    test_view()
+with history:
+    history_view()
