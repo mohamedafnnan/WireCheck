@@ -303,3 +303,11 @@ The expected result is `valid wirecheck.project v1`.
 ### Step 8: Stop WireCheck
 
 When finished, return to **Terminal 1** and press `Ctrl+C`. This stops the local Streamlit server. It does not erase your project or uploaded artifact.
+
+## Multi-channel continuity tester review
+
+The repository includes [`docs/multichannel-continuity-review.md`](docs/multichannel-continuity-review.md), which evaluates the supplied 50–100+ wire-harness tester concept against the current project. The useful guidance is to keep the electrical test wired, disconnected, unpowered, protected, and current-limited; use a stored expected wiring map; compare the complete observed connection pattern; and develop in stages from one channel to small modular fixtures before attempting larger harnesses.
+
+WireCheck's current GPIO-pair feature is only a weak-pull screening test. It is not a full harness continuity tester, resistance measurement, insulation test, or certified safety instrument. Do not connect it to mains, energized equipment, unknown circuits, or a harness that remains connected to another power source. Wireless telemetry cannot prove an electrical path.
+
+A future 50–100+ channel implementation must first define two-end fixtures, drive/sense switching that prevents sneak paths, current limits and input protection, measurement thresholds, an endpoint-map protocol, and bench tests for known-good, open, shorted, and miswired harnesses. The report's recommendations are recorded as a roadmap rather than being presented as implemented functionality.
