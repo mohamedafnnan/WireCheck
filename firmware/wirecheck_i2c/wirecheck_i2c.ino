@@ -40,6 +40,9 @@ long configId = 0;
 unsigned long lastReport = 0;
 unsigned long dhtRead[MAX_PARTS];
 int dhtResult[MAX_PARTS];
+int pairA = -1, pairB = -1;
+bool pairRequested = false;
+int buzzerProbeIndex = -1;
 
 bool usablePin(int pin) {
   const int supported[] = {4, 5, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33};
@@ -167,6 +170,51 @@ void drive(int index) {
   pinMode(pin, INPUT);
 }
 
+String probePair(int a, int b) {
+  if (!usablePin(a) || !usablePin(b) || a == b || a == sdaPin || a == sclPin || b == sdaPin || b == sclPin)
+    return "{\"result\":\"inconclusive\",\"a\":-1,\"b\":-1,\"agreement\":0}";
+  int same = 0, opposing = 0, total = 0;
+  for (int direction = 0; direction < 2; ++direction) {
+    pinMode(a, direction ? INPUT_PULLDOWN : INPUT_PULLUP);
+    pinMode(b, direction ? INPUT_PULLUP : INPUT_PULLDOWN);
+    for (int i = 0; i < 32; ++i) {
+      delayMicroseconds(250);
+      bool av = digitalRead(a) == HIGH, bv = digitalRead(b) == HIGH;
+      same += av == bv;
+      opposing += av != bv;
+      ++total;
+    }
+  }
+  pinMode(a, INPUT);
+  pinMode(b, INPUT);
+  int agreement = (same >= opposing ? same : opposing) * 100 / total;
+  const char *result = same * 100 / total >= 90 ? "short" :
+                       opposing * 100 / total >= 90 ? "separate" : "inconclusive";
+  return String("{\"result\":\"") + result + "\",\"a\":" + a + ",\"b\":" + b +
+         ",\"agreement\":" + agreement + "}";
+}
+
+void probeBuzzer(int index) {
+  if (index < 0 || index >= partCount || parts[index].type != 'Z') return;
+  int pin = parts[index].arg;
+  pinMode(pin, INPUT);
+  delay(350);  // room-noise baseline
+  pinMode(pin, OUTPUT);
+  digitalWrite(pin, HIGH);  // active-buzzer stimulus
+  delay(650);
+  const int tones[] = {660, 1250, 2400};
+  for (int frequency : tones) {
+    ledcSetup(0, frequency, 8);
+    ledcAttachPin(pin, 0);
+    ledcWriteTone(0, frequency);
+    delay(450);
+    ledcWriteTone(0, 0);
+    ledcDetachPin(pin);
+  }
+  digitalWrite(pin, LOW);
+  pinMode(pin, INPUT);
+}
+
 bool validConfiguration(Part *candidate, int count, int sda, int scl) {
   if (count < 0 || count > MAX_PARTS || !usablePin(sda) || !usablePin(scl) || sda == scl) return false;
   for (int i = 0; i < count; ++i) {
@@ -188,6 +236,13 @@ void apply(char *line) {
   int index, sda, scl, used = 0;
   long id;
   if (sscanf(line, "T %d", &index) == 1) { drive(index); return; }
+  if (sscanf(line, "M %d", &index) == 1) { buzzerProbeIndex = index; return; }
+  if (sscanf(line, "P %d %d", &index, &sda) == 2) {
+    if (usablePin(index) && usablePin(sda) && index != sda && index != sdaPin && index != sclPin && sda != sdaPin && sda != sclPin) {
+      pairA = index; pairB = sda; pairRequested = true;
+    }
+    return;
+  }
   if (sscanf(line, "C %ld %d %d %n", &id, &sda, &scl, &used) < 3) return;
   Part candidate[MAX_PARTS];
   int count = 0;
@@ -248,6 +303,11 @@ void setup() {
 
 void loop() {
   readCommands();
+  if (buzzerProbeIndex >= 0) {
+    int index = buzzerProbeIndex;
+    buzzerProbeIndex = -1;
+    probeBuzzer(index);
+  }
   bool hasI2c = false;
   for (int i = 0; i < partCount; ++i) if (parts[i].type == 'I') hasI2c = true;
   LineProbe sdaProbe = {true, true, true};
@@ -280,15 +340,18 @@ void loop() {
     if (i) results += ",";
     results += value;
   }
+  String pairTelemetry = pairRequested ? probePair(pairA, pairB) :
+                         "{\"result\":\"none\",\"a\":-1,\"b\":-1,\"agreement\":0}";
+  pairRequested = false;
   char out[1500];
   snprintf(out, sizeof(out),
-           "{\"cfg\":%ld,\"sda\":%d,\"scl\":%d,\"found\":[%s],\"reversed\":[%s],\"r\":[%s],\"line\":{\"sda_drive_low\":%d,\"scl_drive_low\":%d,\"sda_released_high\":%d,\"scl_released_high\":%d,\"sda_external_high\":%d,\"scl_external_high\":%d}}",
+           "{\"cfg\":%ld,\"sda\":%d,\"scl\":%d,\"found\":[%s],\"reversed\":[%s],\"r\":[%s],\"line\":{\"sda_drive_low\":%d,\"scl_drive_low\":%d,\"sda_released_high\":%d,\"scl_released_high\":%d,\"sda_external_high\":%d,\"scl_external_high\":%d},\"gpio_pair\":%s}",
            configId,
            sdaProbe.releasedHigh, sclProbe.releasedHigh,
            found.c_str(), reversed.c_str(), results.c_str(),
            sdaProbe.driveLow, sclProbe.driveLow,
            sdaProbe.releasedHigh, sclProbe.releasedHigh,
-           sdaProbe.externalHigh, sclProbe.externalHigh);
+           sdaProbe.externalHigh, sclProbe.externalHigh, pairTelemetry.c_str());
   Serial.println(out);
   if (wifiConfigured) {
     if (dashboardIp == IPAddress(0, 0, 0, 0)) udp.beginPacket(WiFi.broadcastIP(), UDP_PORT);

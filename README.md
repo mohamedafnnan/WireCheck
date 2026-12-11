@@ -88,3 +88,30 @@ All I²C devices share one SDA/SCL pair. WireCheck reports the likely cause and 
 python -m unittest discover tests
 python -m py_compile app.py station.py rules.py
 ```
+
+## Microphone buzzer identification
+
+Each Live wiring buzzer card retains **Test**, **It worked**, and **Nothing happened**, and adds **Identify buzzer type with microphone**. Microphone permission is requested only after that explicit click. The ESP32 probe provides a room-noise baseline, steady HIGH drive, and 660 Hz, 1250 Hz, and 2400 Hz tone intervals, then restores the buzzer GPIO to `INPUT`.
+
+The browser performs Web Audio analysis locally and sends only timestamped RMS, peak-frequency, and commanded-tone features. Raw microphone samples are never uploaded, saved, written to SQLite, placed in history, or committed. The diagnostic reports exactly **likely active**, **likely passive**, or **inconclusive**, with sound detection and confidence. It is additional evidence; the manual confirmation controls remain authoritative.
+
+## Safe GPIO-pair screening
+
+The **Pre-deployment test** tab always provides GPIO-pair screening, even with no configured components. It excludes SDA, SCL, and every GPIO assigned to a non-I²C component, and requires two distinct supported free pins. Both pins must be unused and disconnected from external loads.
+
+This is a weak-pull screening test, not a resistance measurement, Kelvin continuity test, or general-purpose method for locating arbitrary shorts elsewhere in a circuit. The ESP32 uses weak pull-up and pull-down input modes in both directions, never drives opposing output levels, and restores both pins to `INPUT`. Results are likely connected/shorted, no short detected, or inconclusive with an agreement percentage. Older telemetry without `gpio_pair` remains accepted; malformed telemetry is rejected.
+
+## Pinout exports and 3D board model
+
+The sidebar's **Export pinout** panel downloads the current supported GPIO map and configured roles as Markdown (`wirecheck_pinout.md`), JSON (`wirecheck_pinout.json`), or CSV (`wirecheck_pinout.csv`). These are generated on demand and are not saved to the repository.
+
+The 3D wiring tab uses `assets/esp32-devkit-board.glb`, an unbranded ESP32 DevKit board model from [Innerscene](https://www.innerscene.com/tools/library/3d-parts/esp32-devkit-board-bef73658). It is released to the public domain under CC0 and is included for visualization only; the logical wiring schematic remains the diagnostic source of truth.
+
+## Verification
+
+```bash
+.venv/bin/python -m unittest discover tests -v
+.venv/bin/python -m py_compile app.py station.py rules.py audio_detection.py buzzer_audio.py tests/test_all.py
+```
+
+To validate the component JavaScript, extract the inline script from `buzzer_audio_component/index.html` to `/tmp/wirecheck_buzzer_audio_component.js` and run `node --check /tmp/wirecheck_buzzer_audio_component.js`. Arduino CLI and PlatformIO were not available during the last check, so ESP32 compilation and physical audio/GPIO validation remain pending on hardware with the Espressif board package installed. Local `.venv/`, Python caches, databases, `components.json`, and `wirecheck_secrets.h` are ignored and must not be committed.

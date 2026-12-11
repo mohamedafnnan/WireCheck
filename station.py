@@ -11,7 +11,7 @@ from pathlib import Path
 import serial
 from serial.tools import list_ports
 
-from rules import command, diagnose, signed_command, validate_sample
+from rules import PINS, command, diagnose, signed_command, validate_sample
 
 SIMULATOR = "Simulator (no hardware)"
 WIFI = "Wi-Fi (over the air)"
@@ -65,6 +65,8 @@ class Station:
         self.status, self.pending, self.history = {}, {}, {}
         self.sim = {}
         self.confirmed, self.buttons, self.test, self.board_ip = {}, {}, None, None
+        self.gpio_pair = {"result": "none", "a": -1, "b": -1, "agreement": 0}
+        self.gpio_pair_pending = None
         self.outbox = []
 
     def configure(self, port, parts, sda, scl):
@@ -78,6 +80,25 @@ class Station:
         """Ask the board to switch on one output."""
         with self.lock:
             self.outbox.append(f"T {index}\n".encode())
+
+    def identify_buzzer(self, index):
+        """Start the controlled firmware probe for a configured buzzer."""
+        with self.lock:
+            if index < 0 or index >= len(self.parts) or self.parts[index]["type"] != "Z":
+                return False
+            self.outbox.append(f"M {index}\n".encode())
+            return True
+
+    def probe_gpio_pair(self, a, b):
+        """Queue a weak-pull screening probe, refusing occupied or unsafe pins."""
+        with self.lock:
+            occupied = {self.sda, self.scl} | {p["arg"] for p in self.parts if p["type"] != "I"}
+            if a not in PINS or b not in PINS or a == b or a in occupied or b in occupied:
+                return False
+            self.gpio_pair_pending = (a, b)
+            self.gpio_pair = {"result": "inconclusive", "a": a, "b": b, "agreement": 0}
+            self.outbox.append(f"P {a} {b}\n".encode())
+            return True
 
     def confirm(self, name, worked):
         with self.lock:
@@ -129,6 +150,10 @@ class Station:
             return None
         with self.lock:
             self.sample, self.sample_at = s, time.time()
+            pair = s.get("gpio_pair")
+            if pair is not None and self.gpio_pair_pending == (pair["a"], pair["b"]):
+                self.gpio_pair = dict(pair)
+                self.gpio_pair_pending = None
             self._evaluate(new_sample=True)
         return True
 

@@ -17,6 +17,7 @@ SILENT_AFTER = 5.0
 DHT_OK = 1
 DHT_TIMEOUT = -1
 DHT_BAD_CHECKSUM = -2
+GPIO_PAIR_RESULTS = {"short", "separate", "inconclusive", "none"}
 
 
 def _integer(value):
@@ -205,4 +206,18 @@ def validate_sample(sample, parts):
         keys = ("sda_drive_low", "scl_drive_low", "sda_released_high", "scl_released_high")
         if any(line.get(k) not in (0, 1, False, True) for k in keys):
             return "board line evidence flags are invalid"
+    pair = sample.get("gpio_pair")
+    if pair is not None:
+        if not isinstance(pair, dict) or pair.get("result") not in GPIO_PAIR_RESULTS:
+            return "board GPIO-pair telemetry is invalid"
+        a, b, agreement = pair.get("a"), pair.get("b"), pair.get("agreement")
+        if not all(_integer(value) for value in (a, b)) or not isinstance(agreement, (int, float)):
+            return "board GPIO-pair telemetry fields are invalid"
+        if isinstance(agreement, bool) or not 0 <= agreement <= 100:
+            return "board GPIO-pair agreement is invalid"
+        if pair["result"] == "none":
+            if (a, b, agreement) != (-1, -1, 0):
+                return "none GPIO-pair telemetry must be -1, -1, 0"
+        elif a not in PINS or b not in PINS or a == b:
+            return "GPIO-pair pins must be distinct supported GPIOs"
     return None

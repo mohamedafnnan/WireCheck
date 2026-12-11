@@ -1,0 +1,38 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+body{font:14px sans-serif;margin:8px;color:#31333f}button{padding:8px 12px;border:1px solid #888;border-radius:4px;background:#fff;cursor:pointer}button:disabled{cursor:wait;opacity:.6}.hint{margin-left:8px}
+</style></head><body>
+<button id="start">Identify buzzer type with microphone</button><span class="hint" id="status">Microphone is off.</span>
+<script>
+(function(){
+  const start=document.getElementById('start'), status=document.getElementById('status');
+  let active=false, context=null, analyser=null, stream=null, timer=null, startedAt=0, frames=[];
+  function send(type,value){window.parent.postMessage({isStreamlitMessage:true,type:type,value:value},'*');}
+  send('streamlit:componentReady',{apiVersion:1}); send('streamlit:setFrameHeight',120);
+  function render(event){
+    if(!event.data || event.data.type!=='streamlit:render') return;
+    const args=event.data.args||{}; start.disabled=!args.active || active;
+    if(args.active && !active) start.disabled=false;
+  }
+  window.addEventListener('message',render);
+  function frame(){
+    if(!analyser) return;
+    const bins=new Uint8Array(analyser.frequencyBinCount), samples=new Float32Array(analyser.fftSize);
+    analyser.getByteFrequencyData(bins); analyser.getFloatTimeDomainData(samples);
+    let sum=0, peak=0, peakValue=0;
+    for(const x of samples) sum+=x*x;
+    for(let i=1;i<bins.length;i++) if(bins[i]>peakValue){peakValue=bins[i];peak=i;}
+    const hz=peak*context.sampleRate/analyser.fftSize;
+    const band=(f)=>{const lo=Math.max(0,Math.floor((f-55)*analyser.fftSize/context.sampleRate));const hi=Math.min(bins.length-1,Math.ceil((f+55)*analyser.fftSize/context.sampleRate));let total=0;for(let i=lo;i<=hi;i++)total+=bins[i]/255;return total/Math.max(1,hi-lo+1)};
+    frames.push({timestamp:Math.round(performance.now()-startedAt),rms:Math.sqrt(sum/samples.length),peak_hz:hz,tone_660:band(660),tone_1250:band(1250),tone_2400:band(2400)});
+    if(frames.length>=70){send('streamlit:setComponentValue',{features:frames,finished:true}); stop();}
+  }
+  async function begin(){
+    if(active)return; active=true; frames=[]; startedAt=performance.now(); start.disabled=true; status.textContent='Listening locally for the controlled probe…';
+    try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});context=new (window.AudioContext||window.webkitAudioContext)();const source=context.createMediaStreamSource(stream);analyser=context.createAnalyser();analyser.fftSize=2048;source.connect(analyser);timer=setInterval(frame,100);}
+    catch(e){status.textContent='Microphone permission was not granted.';active=false;start.disabled=false;}
+  }
+  function stop(){if(timer)clearInterval(timer);timer=null;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;if(context)context.close();context=null;analyser=null;active=false;status.textContent='Audio features sent; raw microphone samples were not recorded.';start.disabled=false;}
+  start.addEventListener('click',begin);
+})();
+</script></body></html>

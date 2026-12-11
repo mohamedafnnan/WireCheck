@@ -2,14 +2,19 @@
 import json
 import os
 import time
+import base64
+import io
 from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+import streamlit.components.v1 as components
 
 from rules import MAX_PARTS, PINS, TYPES, problems, validate_project
 from station import SIM_STATES, SIMULATOR, WIFI, Station, ports
+from audio_detection import classify_buzzer_audio
+from buzzer_audio import buzzer_audio
 
 SAVED = Path(__file__).with_name("components.json")
 DEFAULT = dict(sda=21, scl=22, parts=[dict(name="OLED", type="I", arg=0x3C),
@@ -17,6 +22,7 @@ DEFAULT = dict(sda=21, scl=22, parts=[dict(name="OLED", type="I", arg=0x3C),
 COLOURS = {"ok": "#2e9e5b", "fault": "#d64545", "check": "#d99a00", "unknown": "#8a8f98"}
 LABELS = {"ok": "OK", "fault": "FAULT", "check": "check", "unknown": "not known"}
 KNOWN = {"OLED": "0x3C", "BMP280": "0x76", "MPU6050": "0x68", "Other": ""}
+MODEL = Path(__file__).with_name("assets") / "esp32-devkit-board.glb"
 
 st.set_page_config(page_title="WireCheck", layout="wide")
 
@@ -61,6 +67,29 @@ def save():
         st.error(f"Cannot save components.json: {exc}")
         return False
     return True
+
+
+def pinout_rows():
+    assigned = {project["sda"]: "I²C SDA", project["scl"]: "I²C SCL"}
+    for part in parts:
+        if part["type"] != "I":
+            assigned[part["arg"]] = f"{part['name']} ({TYPES[part['type']][0]})"
+    return [{"gpio": pin, "role": assigned.get(pin, "free supported GPIO"),
+             "configured": pin in assigned} for pin in PINS]
+
+
+def pinout_markdown(rows):
+    lines = ["# WireCheck GPIO pinout", "", "| GPIO | Role | Configured |", "|---:|---|:---:|"]
+    lines.extend(f"| {row['gpio']} | {row['role']} | {'yes' if row['configured'] else 'no'} |" for row in rows)
+    lines.extend(["", f"I²C SDA: GPIO{project['sda']}", f"I²C SCL: GPIO{project['scl']}", ""])
+    return "\n".join(lines)
+
+
+def pinout_csv(rows):
+    output = io.StringIO()
+    output.write("gpio,role,configured\n")
+    output.writelines(f"{row['gpio']},{json.dumps(row['role'])},{str(row['configured']).lower()}\n" for row in rows)
+    return output.getvalue()
 
 
 def where(d):
@@ -190,6 +219,11 @@ with st.sidebar:
             if value != project[key]:
                 project[key] = value
                 save()
+    with st.expander("Export pinout"):
+        rows = pinout_rows()
+        st.download_button("Download pinout (.md)", pinout_markdown(rows), "wirecheck_pinout.md", "text/markdown", on_click="ignore")
+        st.download_button("Download pinout (.json)", json.dumps(dict(sda=project["sda"], scl=project["scl"], pins=rows), indent=2), "wirecheck_pinout.json", "application/json", on_click="ignore")
+        st.download_button("Download pinout (.csv)", pinout_csv(rows), "wirecheck_pinout.csv", "text/csv", on_click="ignore")
 
 errors = problems(parts, project["sda"], project["scl"])
 if errors:
@@ -210,8 +244,7 @@ st.caption("Add your components and see which connection is not working.")
 if port == SIMULATOR:
     st.warning("SIMULATION: these readings do not come from real hardware.")
 if not parts:
-    st.info("Add a component in the sidebar to start.")
-    st.stop()
+    st.info("No components are configured. The safe GPIO-pair screening test remains available in the Pre-deployment test tab.")
 live, topology, test, history = st.tabs(["Live wiring", "3D wiring", "Pre-deployment test", "History and report"])
 
 
@@ -246,11 +279,29 @@ def live_view():
                 if c.button("Nothing happened", key=f"x-{i}", width="stretch"):
                     station.confirm(d["name"], False)
                     st.rerun(scope="fragment")
+            if d["type"] == "Z":
+                identify_key = f"identify-{i}"
+                if st.button("Identify buzzer type with microphone", key=identify_key, width="stretch"):
+                    station.identify_buzzer(i)
+                    st.session_state[f"mic-active-{i}"] = True
+                    st.rerun(scope="fragment")
+                if st.session_state.get(f"mic-active-{i}"):
+                    audio = buzzer_audio(key=f"mic-component-{i}", active=True)
+                    if isinstance(audio, dict) and audio.get("finished"):
+                        result = classify_buzzer_audio(audio.get("features", []))
+                        st.session_state[f"mic-active-{i}"] = False
+                        st.info(f"Microphone diagnostic: **{result['label']}** · sound detected: "
+                                f"{'yes' if result['sound_detected'] else 'no'} · confidence: {result['confidence']:.0%}. "
+                                f"{result['evidence']}")
 
 
 @st.fragment(run_every=1)
 def topology_view():
     st.write("This is a live schematic, not a camera view. A simulator fault or a real wiring change updates the matching connection colour.")
+    if MODEL.exists():
+        encoded = base64.b64encode(MODEL.read_bytes()).decode("ascii")
+        components.html(f'''<script type="module" src="https://unpkg.com/@google/model-viewer@4.0.0/dist/model-viewer.min.js"></script>
+        <model-viewer src="data:model/gltf-binary;base64,{encoded}" camera-controls auto-rotate shadow-intensity="1" style="width:100%;height:260px;background:#f7f8fa"></model-viewer>''', height=280)
     view = station.view()
     st.plotly_chart(topology_3d_figure(view), width="stretch", config={"displayModeBar": True})
     st.caption("Green = working · red = fault · amber = check this connection · grey = no board data")
@@ -260,6 +311,31 @@ def topology_view():
 def test_view():
     st.write("Watches every self-checking component for 10 seconds; each reading must be good. "
              "Check buzzers, LEDs and buttons on the Live tab first, or the result is INCOMPLETE.")
+    st.markdown("### GPIO-pair weak-pull screening")
+    st.caption("Both pins must be unused and disconnected from external loads. This is a weak-pull screening test, not a resistance measurement, Kelvin continuity test, or general-purpose short locator.")
+    occupied = {project["sda"], project["scl"]} | {p["arg"] for p in parts if p["type"] != "I"}
+    available = [pin for pin in PINS if pin not in occupied]
+    if len(available) >= 2:
+        pair_a, pair_b = st.columns(2)
+        a = pair_a.selectbox("First free GPIO", available, key="pair-a")
+        b_options = [pin for pin in available if pin != a]
+        b = pair_b.selectbox("Second free GPIO", b_options, key="pair-b")
+        if st.button("Test GPIO pair", disabled=station.gpio_pair_pending is not None):
+            station.probe_gpio_pair(a, b)
+            st.rerun(scope="fragment")
+        pair = station.gpio_pair
+        if station.gpio_pair_pending:
+            st.info(f"Waiting for GPIO{station.gpio_pair_pending[0]}/GPIO{station.gpio_pair_pending[1]} telemetry…")
+        elif pair["result"] == "short":
+            st.warning(f"Likely connected/shorted: GPIO{pair['a']} and GPIO{pair['b']} ({pair['agreement']:.0f}% agreement).")
+        elif pair["result"] == "separate":
+            st.success(f"No short detected: GPIO{pair['a']} and GPIO{pair['b']} ({pair['agreement']:.0f}% agreement).")
+        elif pair["result"] == "inconclusive":
+            st.warning("GPIO-pair screening was inconclusive; repeat with both pins unloaded.")
+    else:
+        st.info("No two free supported GPIO pins are available. The control is retained, but configured I²C and component pins are excluded.")
+
+    st.markdown("### Component endurance test")
     t = station.test
     running = bool(t and not t["done"])
     if st.button("Run 10-second test", type="primary", disabled=running):

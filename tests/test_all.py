@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from audio_detection import classify_buzzer_audio  # noqa: E402
 from rules import command, diagnose, problems, signed_command, validate_project, validate_sample  # noqa: E402
 from station import SIMULATOR, UDP_PORT, WIFI, Station  # noqa: E402
 
@@ -19,9 +20,9 @@ PARTS = [OLED, BMP, dict(name="DHT", type="D", arg=4), dict(name="PIR", type="S"
          dict(name="Btn", type="B", arg=13), dict(name="Buzz", type="Z", arg=25)]
 
 
-def sample(sda=1, scl=1, found=(60, 118), rev=(), r=(0, 0, 1, 1, 0, 0), parts=PARTS):
+def sample(sda=1, scl=1, found=(60, 118), rev=(), r=(0, 0, 1, 1, 0, 0), parts=PARTS, **extra):
     return dict(cfg=command(parts, 21, 22)[0], sda=sda, scl=scl, found=list(found),
-                reversed=list(rev), r=list(r))
+                reversed=list(rev), r=list(r), **extra)
 
 
 def codes(**kw):
@@ -52,6 +53,10 @@ class Rules(unittest.TestCase):
         self.assertTrue(validate_project(dict(sda=21, scl=21, parts=PARTS)))
         self.assertTrue(validate_project(dict(sda=21, scl=22, parts=[dict(name="x", type="Q", arg=4)])))
         self.assertIsNone(validate_sample(sample(), PARTS))
+        self.assertIsNone(validate_sample(sample(gpio_pair=dict(result="separate", a=16, b=17, agreement=100)), PARTS))
+        self.assertIsNone(validate_sample(sample(gpio_pair=dict(result="none", a=-1, b=-1, agreement=0)), PARTS))
+        self.assertIsNotNone(validate_sample(sample(gpio_pair=dict(result="none", a=16, b=17, agreement=0)), PARTS))
+        self.assertIsNotNone(validate_sample(sample(gpio_pair=dict(result="short", a=16, b=16, agreement=100)), PARTS))
         self.assertIsNotNone(validate_sample(dict(sample(), r=[1]), PARTS))
         wire = signed_command("T 5", "test-secret", 123)
         _, nonce, signature, payload = wire.decode().strip().split(" ", 3)
@@ -59,11 +64,34 @@ class Rules(unittest.TestCase):
         self.assertEqual(signature, expected)
 
 
+class AudioClassifier(unittest.TestCase):
+    def test_passive_active_and_silent(self):
+        passive = [{"timestamp": i * 100, "rms": .01 if i < 3 else .08,
+                    "peak_hz": (660 if i < 8 else 1250 if i < 13 else 2400),
+                    "tone_660": .8 if i < 8 else .02, "tone_1250": .8 if 8 <= i < 13 else .02,
+                    "tone_2400": .8 if i >= 13 else .02} for i in range(18)]
+        active = [{"timestamp": i * 100, "rms": .01 if i < 3 else .08,
+                   "peak_hz": 3100, "tone_660": .01, "tone_1250": .01, "tone_2400": .01} for i in range(18)]
+        silent = [{"timestamp": i * 100, "rms": .003, "peak_hz": 0} for i in range(18)]
+        self.assertEqual(classify_buzzer_audio(passive)["status"], "passive")
+        self.assertEqual(classify_buzzer_audio(active)["status"], "active")
+        self.assertEqual(classify_buzzer_audio(silent)["status"], "inconclusive")
+        self.assertEqual(classify_buzzer_audio(passive)["label"], "likely passive")
+
+
 def station():
     return Station(Path(tempfile.mkdtemp()) / "t.db", auth_token="test-secret")
 
 
 class Behaviour(unittest.TestCase):
+    def test_pair_rejects_occupied_and_queues_free_pair(self):
+        st = station()
+        st.configure(SIMULATOR, PARTS, 21, 22)
+        self.assertFalse(st.probe_gpio_pair(21, 16))
+        self.assertTrue(st.probe_gpio_pair(16, 17))
+        self.assertEqual(st.gpio_pair_pending, (16, 17))
+        st.configure(SIMULATOR, [], 21, 22)
+
     def test_simulator_manual_checks_and_report(self):
         st = station()
         st.configure(SIMULATOR, PARTS, 21, 22)
@@ -87,7 +115,7 @@ class Behaviour(unittest.TestCase):
 
 @unittest.skipIf(os.name == "nt", "needs a pseudo-terminal")
 class FakeSerialBoard(unittest.TestCase):
-    def test_config_and_trigger_over_serial(self):
+    def test_config_trigger_and_pair_over_serial(self):
         import pty
         import tty
         board, port = pty.openpty()
@@ -105,11 +133,14 @@ class FakeSerialBoard(unittest.TestCase):
         st.trigger(5)
         time.sleep(0.8)
         self.assertEqual(os.read(board, 100), b"T 5\n")
+        self.assertTrue(st.probe_gpio_pair(16, 17))
+        time.sleep(0.4)
+        self.assertEqual(os.read(board, 100), b"P 16 17\n")
         st.configure(SIMULATOR, [], 21, 22)
 
 
 class FakeWifiBoard(unittest.TestCase):
-    def test_config_over_udp(self):
+    def test_config_and_pair_over_authenticated_udp(self):
         st = station()
         st.configure(WIFI, PARTS, 21, 22)
         board = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -123,9 +154,16 @@ class FakeWifiBoard(unittest.TestCase):
         self.assertEqual(signature, expected)
         self.assertEqual(payload + "\n", command(PARTS, 21, 22)[1])
         for _ in range(2):
-            board.sendto(json.dumps(sample()).encode(), ("127.0.0.1", UDP_PORT))
+            board.sendto(json.dumps(sample()) .encode(), ("127.0.0.1", UDP_PORT))
             time.sleep(0.3)
         self.assertEqual(st.view()[2]["code"], "OK")
+        self.assertTrue(st.probe_gpio_pair(16, 17))
+        time.sleep(0.5)
+        pair_wire = board.recvfrom(300)[0].decode().strip()
+        _, nonce, signature, payload = pair_wire.split(" ", 3)
+        expected = hmac.new(b"test-secret", f"{nonce}\n{payload}".encode(), hashlib.sha256).hexdigest()
+        self.assertEqual(signature, expected)
+        self.assertEqual(payload, "P 16 17")
         st.configure(SIMULATOR, [], 21, 22)
         board.close()
 
