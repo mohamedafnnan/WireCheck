@@ -8,7 +8,7 @@ const root = path.join(__dirname, '..');
 const appSource = fs.readFileSync(path.join(root, 'site', 'app.js'), 'utf8');
 const topology3DSource = fs.readFileSync(path.join(root, 'site', 'topology-3d.js'), 'utf8');
 
-function dashboard() {
+function dashboard(localStorage = undefined) {
   const elements = new Map();
   const document = {
     getElementById(id) {
@@ -54,11 +54,12 @@ function dashboard() {
     clearTimeout,
     setInterval,
     clearInterval,
+    localStorage,
     console,
     alert() {},
   };
-  vm.runInNewContext(`${appSource}\nglobalThis.__wirecheck = { state, applyTelemetry, renderTopology, command, analyzeLogicCapture };`, sandbox);
-  return { api: sandbox.__wirecheck, elements, window };
+  vm.runInNewContext(appSource, sandbox);
+  return { api: sandbox.__wirecheck, elements, element: id => document.getElementById(id), window };
 }
 
 test('telemetry maps supported component results into shared dashboard states', () => {
@@ -104,7 +105,8 @@ test('logical topology and Three.js updates handle zero, one, and multiple compo
   assert.doesNotThrow(() => api.renderTopology());
   assert.match(componentHost.innerHTML, /Only/);
   assert.match(componentHost.innerHTML, /topology-component fault/);
-  assert.deepEqual(window.WireCheck3D.updates.at(-1).pins, { sda: 23, scl: 22 });
+  assert.deepEqual(window.WireCheck3D.updates.at(-1).pins,
+    { sda: 23, scl: 22, vcc_sense: null, gnd_sense: null });
   assert.equal(window.WireCheck3D.updates.at(-1).parts[0].state, 'fault');
 
   api.state.parts.push({ name: 'Second', type: 'D', arg: 4, state: 'check' });
@@ -176,14 +178,177 @@ test('Three.js view controls call camera zoom and reset APIs', () => {
   assert.equal(window.WireCheck3D.resets, 1);
 });
 
-test('logic-analyzer capture summarizes hexadecimal I2C addresses and ACKs', () => {
+test('logic-analyzer fixtures cover ACK, missing address, NACK, and stuck SDA/SCL', () => {
   const { api } = dashboard();
-  const result = api.analyzeLogicCapture(JSON.stringify([
-    { timestamp: 0, address: '0x3c', direction: 'write', ack: true },
-    { timestamp: 1, address: '0x3c', direction: 'read', ack: true },
+  const fixture = name => fs.readFileSync(path.join(root, 'tests', 'fixtures', name), 'utf8');
+  const ack = api.analyzeLogicCapture(fixture('logic_analyzer_ack.csv'));
+  assert.equal(ack.state, 'ok');
+  assert.deepEqual(Array.from(ack.addresses), [60]);
+  assert.equal(ack.acked, 2);
+  assert.equal(ack.average_frequency_hz, 100000);
+
+  api.state.parts = [{ name: 'OLED', type: 'I', arg: 60, state: 'unknown' },
+    { name: 'BMP', type: 'I', arg: 118, state: 'unknown' }];
+  const missing = api.analyzeLogicCapture(fixture('logic_analyzer_missing_address.csv'));
+  assert.deepEqual(Array.from(missing.missing), [118]);
+  assert.equal(missing.state, 'check');
+
+  const nack = api.analyzeLogicCapture(fixture('logic_analyzer_nack.csv'));
+  assert.equal(nack.state, 'fault');
+  assert.equal(nack.nacked, 1);
+  const sda = api.analyzeLogicCapture(fixture('logic_analyzer_sda_stuck_low.csv'));
+  const scl = api.analyzeLogicCapture(fixture('logic_analyzer_scl_stuck_low.csv'));
+  assert.equal(sda.line.sda_stuck_low, true);
+  assert.equal(scl.line.scl_stuck_low, true);
+});
+
+test('browser capture parser rejects malformed values, backward time, and oversized input', () => {
+  const { api } = dashboard();
+  for (const value of [
+    '', 'timestamp,sda,scl\n0,2,1\n', 'timestamp,address,direction,ack\n0,0x3cg,write,ACK\n',
+    'timestamp,address,direction,ack,frequency_hz\n0,0x3c,write,ACK,Infinity\n',
+    'timestamp,sda,scl\n1,0,1\n0,1,1\n',
+    'timestamp,sda,scl\n0,0,1\n\n1,1,1\n',
+    JSON.stringify([{ timestamp: true, sda: 1, scl: 1 }]),
+  ]) assert.throws(() => api.parseLogicCapture(value));
+  assert.throws(() => api.parseLogicCapture('x'.repeat(2 * 1024 * 1024 + 1)), /2 MiB/);
+});
+
+test('browser capture numbers use finite decimal syntax and reject undeclared fields', () => {
+  const { api } = dashboard();
+  assert.equal(api.parseLogicCapture('timestamp,sda,scl\n1e-3,1,1\n')[0].timestamp, 0.001);
+  for (const input of [
+    'timestamp,sda,scl\n0x10,1,1\n',
+    'timestamp,sda,scl,private\n0,1,1,x\n',
+    'timestamp,address,direction,ack,frequency_hz\n0,0x3c,write,ACK,0x10\n',
+  ]) assert.throws(() => api.parseLogicCapture(input));
+  assert.throws(() => api.parseLogicCapture('timestamp,address,direction,ack,frequency_hz\n0,0x3c,write,ACK,100000001\n'));
+});
+
+test('sense selectors clear to null and revert invalid values', () => {
+  const { api, elements } = dashboard();
+  api.state.vcc_sense = 32;
+  api.state.gnd_sense = 33;
+  api.render();
+  elements.get('vcc-sense').onchange({ target: { value: '' } });
+  elements.get('gnd-sense').onchange({ target: { value: '' } });
+  assert.equal(api.state.vcc_sense, null);
+  assert.equal(api.state.gnd_sense, null);
+  elements.get('vcc-sense').onchange({ target: { value: '34' } });
+  assert.equal(api.state.vcc_sense, null);
+  assert.equal(elements.get('vcc-sense').value, '');
+});
+
+test('browser component address entry requires a complete hexadecimal value', () => {
+  const { api, element } = dashboard();
+  element('component-type').value = 'I';
+  element('component-name').value = 'Bad address';
+  element('component-arg').value = '0x3cg';
+  element('add-component').onclick();
+  assert.equal(api.state.parts.some(p => p.name === 'Bad address'), false);
+  element('component-name').value = 'Valid address';
+  element('component-arg').value = '0x7e';
+  element('add-component').onclick();
+  assert.equal(api.state.parts.at(-1).arg, 126);
+});
+
+test('browser project importer rejects extra fields and malformed or multiple JSON fences', () => {
+  const { api } = dashboard();
+  const valid = { format: 'wirecheck.project', version: 1, board: { sda: 21, scl: 22 },
+    components: [{ name: 'OLED', kind: 'i2c', address: '0x3c' }] };
+  assert.equal(api.parseProjectArtifact(JSON.stringify(valid)).parts[0].arg, 60);
+  for (const doc of [
+    { ...valid, unexpected: true },
+    { ...valid, board: { ...valid.board, private: 'x' } },
+    { ...valid, components: [{ ...valid.components[0], secret: 'x' }] },
+    { ...valid, version: true },
+  ]) assert.throws(() => api.parseProjectArtifact(JSON.stringify(doc)));
+  assert.throws(() => api.parseProjectArtifact('```json\n{"format":\n```'));
+  assert.throws(() => api.parseProjectArtifact('```json\n{}\n```\n```json\n{}\n```'));
+});
+
+test('dashboard offers buzzer stimulus only and tears down after asynchronous serial-write failure', async () => {
+  const { api, elements } = dashboard();
+  api.state.parts.push({ name: 'Relay', type: 'O', arg: 26, state: 'check' });
+  api.render();
+  const cards = elements.get('diagnostic-cards').innerHTML;
+  assert.equal((cards.match(/data-action="test"/g) || []).length, 1);
+  assert.match(cards, /I checked it; it worked/);
+
+  let closed = 0;
+  api.state.transport = 'serial';
+  api.state.connected = true;
+  api.state.serialPort = { async close() { closed += 1; } };
+  api.state.serialWriter = { write() { return Promise.reject(new Error('device gone')); }, releaseLock() {} };
+  api.sendHardware('C 1 21 22 I:60\n');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(api.state.connected, false);
+  assert.equal(api.state.serialPort, null);
+  assert.equal(closed, 1);
+});
+
+test('browser project validation blocks case-insensitive duplicates and pin conflicts', () => {
+  const { api } = dashboard();
+  assert.throws(() => api.validateProject({ sda: 21, scl: 22, vcc_sense: 32, gnd_sense: 33 }, [
+    { name: 'Device', type: 'I', arg: 60 }, { name: 'device', type: 'Z', arg: 25 },
   ]));
-  assert.equal(result.state, 'ok');
-  assert.deepEqual(Array.from(result.addresses), [60]);
-  assert.equal(result.acked, 2);
-  assert.equal(result.nacked, 0);
+  assert.throws(() => api.validateProject({ sda: 21, scl: 22, vcc_sense: 32, gnd_sense: 32 }, []));
+  api.state.vcc_sense = 32;
+  api.state.gnd_sense = 33;
+  assert.match(api.command().line, /V:32;G:33/);
+  assert.match(api.pinout('json'), /VCC ADC sense/);
+  assert.match(api.pinout('csv'), /Ground ADC sense/);
+});
+
+test('localStorage saves only versioned project/history state and can be explicitly cleared', () => {
+  const data = new Map();
+  const storage = {
+    getItem: key => data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, value),
+    removeItem: key => data.delete(key),
+  };
+  const first = dashboard(storage).api;
+  first.state.vcc_sense = 32;
+  first.state.gnd_sense = 33;
+  first.state.events.push({ at: '2026-01-01T00:00:00.000Z', component: 'OLED', action: 'Added' });
+  first.state.events[0].raw_capture = 'private capture';
+  first.state.parts[0].wifi_token = 'private token';
+  first.persistLocalState();
+  const saved = JSON.parse(data.values().next().value);
+  assert.equal(saved.schema, 1);
+  assert.equal(saved.board.vcc_sense, 32);
+  assert.equal(saved.events.length, 1);
+  assert.equal(saved.parts[0].wifi_token, undefined);
+  assert.equal(saved.events[0].raw_capture, undefined);
+  assert.doesNotMatch(JSON.stringify(saved), /token|capture|serial|audio/i);
+
+  const second = dashboard(storage).api;
+  assert.equal(second.state.vcc_sense, 32);
+  assert.equal(second.state.gnd_sense, 33);
+  assert.equal(second.state.events.length, 1);
+  second.clearSavedData();
+  assert.equal(data.size, 0);
+  assert.equal(second.state.vcc_sense, null);
+  assert.equal(second.state.events.length, 0);
+});
+
+test('localStorage schema mismatch and storage exceptions fail safely', () => {
+  const stale = { getItem: () => JSON.stringify({ schema: 99, board: {}, parts: [], events: [] }),
+    setItem() { throw Error('blocked'); }, removeItem() { throw Error('blocked'); } };
+  const { api } = dashboard(stale);
+  assert.equal(api.state.sda, 21);
+  assert.doesNotThrow(() => api.persistLocalState());
+  assert.doesNotThrow(() => api.clearSavedData());
+});
+
+test('poisoned localStorage extras are rejected rather than restored', () => {
+  const poisoned = { schema: 1, board: { sda: 21, scl: 22 },
+    parts: [{ name: 'Secret', type: 'Z', arg: 25, token: 'private' }], events: [] };
+  const storage = { getItem: () => JSON.stringify(poisoned), setItem() {}, removeItem() {} };
+  const { api } = dashboard(storage);
+  assert.equal(api.state.parts.some(p => p.name === 'Secret'), false);
+  const eventPoison = { schema: 1, board: { sda: 21, scl: 22 },
+    parts: [{ name: 'OLED', type: 'I', arg: 60 }], events: [{ at: '2026-01-01', component: 'OLED', action: 'x', secret: 'private' }] };
+  const second = dashboard({ ...storage, getItem: () => JSON.stringify(eventPoison) }).api;
+  assert.equal(second.state.events.length, 0);
 });

@@ -6,15 +6,13 @@ Open the public [WireCheck browser dashboard](https://mohamedafnnan.github.io/Wi
 
 ## Run the dashboard
 
-New to Python? Start with [Easiest setup for beginners](#easiest-setup-for-beginners) near the bottom of this page. It tells you exactly what to click and what to type.
-
 After setup, open the local web address printed by Streamlit. Add components in the sidebar. Start with **Simulator** if you do not have an ESP32 connected.
 
 ## The dashboard tabs
 
 - **Live wiring** shows cards and a 2D wiring overview. It refreshes once each second.
 - **3D wiring in the browser dashboard** uses a Three.js scene to display the ESP32-DevKitC V4 CAD model, generated component meshes, and state-colored curved wire overlays. Drag to orbit, use Shift+drag or right-drag to pan, and scroll or pinch to zoom. Use **+**, **−**, or **Reset view** to adjust the camera.
-- **Pre-deployment test** runs a 10-second check for components that can be switched or pressed.
+- **Pre-deployment test** monitors self-checking components for 10 seconds. LED and relay outputs require manual confirmation and are never switched by the test.
 - **History and report** stores events and lets you download JSON and CSV files.
 - **Firmware code** shows the actual ESP32 `.ino` file. Click the copy button on the code box, or download the file for Arduino IDE.
 
@@ -41,22 +39,19 @@ The 3D view uses a representative CAD model and logical overlays. Green means OK
 
 Simulation is useful before wiring hardware. It tests the user interface and the diagnosis messages. It does not prove that a real jumper, sensor, or power supply is correct.
 
-## Hardware setup, step by step
+## Hardware setup and safety boundary
 
-1. Use an ESP32 Dev Module and connect its ground to the ground of every attached module.
-2. Use 3.3 V signals only. A 5 V output can damage an ESP32 input.
-3. Connect the I²C devices to the configured SDA and SCL pins. I²C uses shared, bidirectional, open-drain lines, so the bus needs suitable pull-up resistors.
-4. Connect DHT11 or DHT22 data to a supported GPIO and use the correct power and ground connections.
-5. Connect signal sensors only to the supported analogue pins. Connect buttons so their pressed and released states are clear.
-6. Connect buzzers, LEDs, and relays through suitable driver modules. Do not drive a motor or bare relay coil directly from an ESP32 pin.
-7. Check the component type and pin in the sidebar before reading the result.
-8. Pull one wire at a time during a controlled test. Record whether WireCheck reports the expected change.
+Use WireCheck only in an isolated, disconnected, current-limited 3.3 V bench setup. Power the test circuit off while wiring. The remote rail must not exceed 3.3 V. Never connect WireCheck to mains, energized equipment, automotive high-energy circuits, unknown circuits, or protective-earth/safety-ground verification.
 
-### Optional VCC and ground evidence
+Connect the test-supply negative, remote-module GND, and ESP32 GND to the intended common return. Use 3.3 V-compatible I²C signals with suitable pull-ups. Assign distinct supported pins for SDA, SCL, each component, and each optional rail input. Do not connect two GPIO outputs against each other. Never put 5 V directly on an ESP32 ADC, power a target through analyzer probes, or drive a bare relay coil or motor from an ESP32 pin.
 
-The dashboard can request optional rail evidence. For VCC, connect the remote 3.3 V rail through a 100 kOhm / 33 kOhm divider to GPIO32 or GPIO33. The firmware reconstructs the rail voltage using calibrated ADC millivolts. Do not connect an undivided rail to an ESP32 ADC input, and do not use this arrangement for 5 V or mains circuits.
+WireCheck can test a configured buzzer stimulus. LED/relay controls are not switched by this firmware; use manual confirmation only. Keep arbitrary loads disconnected. The browser simulator tests interface and diagnosis behavior, not physical wiring. The Streamlit app can use USB or authenticated Wi-Fi telemetry from a connected board; those readings still do not prove a particular jumper or safety ground.
 
-For ground, use the documented current-limited weak-pull sense arrangement and a different ADC pin. A connected path is reported as ground `ok`; an open path is reported as `open`, with intermediate readings reported as `check`. This is ground-presence evidence, not a resistance or milliohm continuity measurement. Exact low-resistance continuity requires controlled current injection and separate Kelvin voltage-sense leads. The detailed method and research sources are in [docs/measurement-method.md](docs/measurement-method.md).
+### Optional VCC and ground-path evidence
+
+For VCC, connect remote 3.3 V through a **100 kΩ high-side resistor** to the ADC node. Connect a **33 kΩ low-side resistor** from the node to common GND. Connect the node to GPIO32 or GPIO33. Reconstructed voltage is `ADC_voltage × (100 kΩ + 33 kΩ) / 33 kΩ`, or `ADC_voltage × 133/33`. Use the other ADC pin for ground sensing. The firmware uses calibrated ADC millivolts and a median of nine samples; it reports `low` below 2.8 V, `ok` from 2.8 V through 3.6 V, `high` above 3.6 V, and `unstable` only when an otherwise in-range reading has a sample spread above 100 mV. A missing or invalid reading is `unknown`.
+
+VCC is a voltage estimate. Resistor tolerance, ESP32 ADC attenuation and calibration, noise, wiring, contacts, and grounding affect accuracy. An optional 100 nF capacitor from the ADC node to common GND is a noise-mitigation experiment, not a calibration step. The software does not compare idle and loaded supply voltage, record brownouts/resets, or detect high-frequency ripple. Ground sensing uses an ESP32 weak pull-up and reports `ok`/present, `open`, `check`, or `unknown` as weak-pull presence evidence only. It cannot reliably diagnose an absent ESP32 ground reference. It does not measure resistance. Milliohm testing needs controlled current and separate Kelvin voltage-sense leads. See the measurement method and safe wiring diagram.
 
 ## Firmware
 
@@ -74,7 +69,14 @@ WIRECHECK_WIFI_TOKEN=<same-token> streamlit run app.py
 7. Upload the firmware, then choose the COM port. Close Serial Monitor first. For wireless use, choose **Wi-Fi (over the air)**.
 8. For Wi-Fi, allow Python through the firewall on UDP port 4210. Commands use HMAC-SHA256 authentication and a monotonic nonce, so an old captured command cannot simply be replayed.
 
-Arduino CLI and PlatformIO were not available during the last project check, so ESP32 compilation still needs to be verified on a machine with the board package installed.
+To build the classic ESP32 Dev Module firmware with the pinned PlatformIO toolchain, run:
+
+```bash
+.venv/bin/python -m pip install platformio==6.1.18
+.venv/bin/pio run -e esp32dev
+```
+
+The project pins `espressif32@6.9.0`, which supplies Arduino-ESP32 2.0.17 for this target. CI runs the same build after tests pass. Compilation does not validate electrical behavior. No physical ESP32 bench test has been performed.
 
 ## Use real hardware from the browser dashboard
 
@@ -100,7 +102,7 @@ If Web Serial is unavailable, use the local Streamlit dashboard with USB serial 
 4. Connect the ESP32 with a data-capable USB cable. A charge-only cable will not appear in the browser port picker.
 5. In the WireCheck sidebar, choose **USB serial (Web Serial)** and click **Connect**. Select the ESP32 USB/serial device in the browser picker. The dashboard opens it at 115200 baud, matching the firmware.
 6. Configure the same SDA, SCL, and components that are connected to the board. The dashboard sends the configuration after connecting. Use **Live wiring**, **Test**, and **Pre-deployment test** as appropriate.
-7. Watch the connection note and telemetry-driven status cards. If the board is unplugged, reconnect it and click **Connect** again. Close the tab or unplug the board to release the port.
+7. Watch the connection note and telemetry-driven status cards. Use the buzzer test only for a configured buzzer. Confirm LED and relay behavior manually; no relay or LED test command is sent. If the board is unplugged, reconnect it and click **Connect** again. Close the tab or unplug the board to release the port.
 
 The Web Serial connection is direct browser-to-USB. Serial data is not sent to GitHub Pages or stored by the site. The browser still cannot identify every physical VCC, GND, jumper, or sensor fault, so status is diagnostic evidence rather than proof of a specific wire.
 
@@ -130,9 +132,11 @@ Troubleshooting: if Web Serial is missing, use desktop Chrome/Edge over HTTPS an
 
 ## Logic-analyzer evidence
 
-WireCheck can analyze a vendor-neutral decoded I²C capture. In the Streamlit sidebar, open **Logic analyzer capture** and upload CSV or JSON. A decoded transaction row should contain `timestamp`, `address`, `direction`, and `ack`; a sampled CSV can contain `timestamp`, `sda`, and `scl`. The browser dashboard provides the same offline import in **Pre-deployment test**.
+WireCheck can analyze a vendor-neutral decoded I²C capture. In the Streamlit sidebar, open **Logic analyzer capture** and upload CSV or JSON. A decoded transaction row contains `timestamp`, `address`, `direction`, and `ack`; `frequency_hz` is optional. A sampled CSV contains `timestamp`, `sda`, and `scl`. The browser dashboard provides the same offline import in **Pre-deployment test**. Quoted CSV fields are supported. Empty, malformed, invalid, and over-2-MiB captures are rejected. Captures are processed locally and are not saved to browser storage, the project, or the event database.
 
-A logic analyzer can show START/STOP activity, addresses, ACK/NACK responses, bus frequency, and stuck lines. It is stronger protocol evidence than a single GPIO reading, but it does not measure ground resistance or prove one individual physical jumper. Connect analyzer ground to the circuit ground, use a 3.3 V-compatible threshold, connect SDA and SCL in parallel, and do not use the analyzer to power the circuit.
+Connect analyzer GND to the low-voltage common ground, CH0 to SDA, and CH1 to SCL. These are parallel, high-impedance observation points. Select a 3.3 V logic threshold. Keep power off while attaching probes. The analyzer must not power the circuit. Saleae and sigrok/PulseView are examples of capture tools; WireCheck does not control a generic analyzer directly.
+
+The report includes ACK/NACK counts, expected/missing/unexpected addresses, decoded frequency when available, sampled transitions and idle levels, stuck-low indicators, and estimated START/STOP-like events and clock rate. Sample-derived waveform values are estimates. These are protocol observations at the probe point. They do not measure VCC, ground resistance, supply behavior under load, or the integrity of an individual jumper.
 
 The parser and evidence rules are implemented in `logic_analyzer.py`; the capture result is intentionally labeled as bus evidence.
 
@@ -140,20 +144,30 @@ The parser and evidence rules are implemented in `logic_analyzer.py`; the captur
 
 | Type | How it is checked | Limit |
 |---|---|---|
-| I²C | Bus evidence, swapped lines, address, and device reply | LOW/release results are evidence, not proof of one loose wire |
+| I²C | Bus evidence, swapped lines, address, and device reply | LOW/release results are bus evidence, not proof of a specific wire fault |
 | DHT11/22 | A valid 40-bit frame and checksum | The software cannot identify one exact DHT wire from a bad reading |
 | Signal sensor | Whether anything drives the input | A bare LM35 or high-resistance divider can look disconnected |
 | Button | You press it | This confirms the signal path, not every power connection |
-| Buzzer, LED, relay | The board switches it and you confirm the result | These are not monitored continuously afterward |
+| Buzzer | Firmware can send a brief buzzer test; you confirm what happened | A buzzer response does not verify its supply or every wire |
+| LED or relay | You confirm the result manually | The firmware does not switch these outputs |
+| VCC rail | A 100 kΩ/33 kΩ divider feeds a median ADC voltage estimate | Resistor/ADC/noise/wiring errors apply; no loaded-supply or ripple test |
+| Ground path | A second ADC pin uses a weak pull-up for presence evidence | Not a resistance or protective-earth test |
 
 All I²C devices share one SDA/SCL pair. WireCheck reports the likely cause and the evidence it observed. It cannot prove an arbitrary VCC, GND, or individual jumper fault.
 
 ## Tests
 
 ```bash
-python -m unittest discover tests
-python -m py_compile app.py station.py rules.py
+.venv/bin/python -m unittest discover tests -v
+.venv/bin/python -m py_compile app.py station.py rules.py logic_analyzer.py audio_detection.py buzzer_audio.py wirecheck_import.py tests/test_all.py tests/test_browser_bridge.py tools/wirecheck_web_bridge.py
+node --check site/app.js
+node --test tests/browser_dashboard.test.cjs
+python3 skills/wirecheck-diagram-import/scripts/validate_wirecheck.py wirecheck.project.example.json
+git diff --check
+.venv/bin/pio run -e esp32dev
 ```
+
+The full command list, verification record, and hardware-test status are in docs/verification.md.
 
 ## Microphone buzzer identification
 
@@ -181,15 +195,9 @@ The board is Innerscene's ESP32-DevKitC V4 CAD model, released under [CC0 1.0](h
 
 This is a representative board model based on published dimensions. The colored paths and component cards are logical overlays driven by simulator state or telemetry. They do not show actual physical wire routing, prove a wire's location, or measure a real breadboard. Keep the existing disconnected, unpowered, current-limited low-voltage safety rules when testing hardware.
 
-## Verification
+## Repository and deployment
 
-```bash
-.venv/bin/python -m unittest discover tests -v
-.venv/bin/python -m py_compile app.py station.py rules.py audio_detection.py buzzer_audio.py tests/test_all.py
-node --test tests/browser_dashboard.test.cjs
-```
-
-To validate the component JavaScript, extract the inline script from `buzzer_audio_component/index.html` to `/tmp/wirecheck_buzzer_audio_component.js` and run `node --check /tmp/wirecheck_buzzer_audio_component.js`. Arduino CLI and PlatformIO were not available during the last check, so ESP32 compilation and physical audio/GPIO validation remain pending on hardware with the Espressif board package installed. Local `.venv/`, Python caches, databases, `components.json`, and `wirecheck_secrets.h` are ignored and must not be committed.
+The canonical repository is [https://github.com/mohamedafnnan/WireCheck.git](https://github.com/mohamedafnnan/WireCheck.git). The public browser dashboard is [https://mohamedafnnan.github.io/WireCheck/](https://mohamedafnnan.github.io/WireCheck/). GitHub Actions runs Python and browser tests, compiles the ESP32 Dev Module firmware, packages the site with the tracked firmware copy, uploads the Pages artifact, and deploys only after the preceding jobs pass. See docs/verification.md for reproducible commands, deployment checks, and physical-validation status.
 
 ## AI-generated project import
 
@@ -234,7 +242,11 @@ The full project checks are:
 
 ```bash
 .venv/bin/python -m unittest discover tests -v
-.venv/bin/python -m py_compile app.py station.py rules.py audio_detection.py buzzer_audio.py wirecheck_import.py tests/test_all.py
+.venv/bin/python -m py_compile app.py station.py rules.py logic_analyzer.py audio_detection.py buzzer_audio.py wirecheck_import.py tests/test_all.py tests/test_browser_bridge.py tools/wirecheck_web_bridge.py
+node --check site/app.js
+node --test tests/browser_dashboard.test.cjs
+.venv/bin/python skills/wirecheck-diagram-import/scripts/validate_wirecheck.py wirecheck.project.example.json
+.venv/bin/pio run -e esp32dev
 ```
 
 ### Installation
@@ -413,7 +425,7 @@ You should see `OK` at the end.
 
 ## Multi-channel continuity tester review
 
-The repository includes [`docs/multichannel-continuity-review.md`](docs/multichannel-continuity-review.md), which evaluates the supplied 50–100+ wire-harness tester concept against the current project. The useful guidance is to keep the electrical test wired, disconnected, unpowered, protected, and current-limited; use a stored expected wiring map; compare the complete observed connection pattern; and develop in stages from one channel to small modular fixtures before attempting larger harnesses.
+The repository includes `docs/multichannel-continuity-review.md`, which evaluates the supplied 50–100+ wire-harness tester concept against the current project. The useful guidance is to keep the electrical test wired, disconnected, unpowered, protected, and current-limited; use a stored expected wiring map; compare the complete observed connection pattern; and develop in stages from one channel to small modular fixtures before attempting larger harnesses.
 
 WireCheck's current GPIO-pair feature is only a weak-pull screening test. It is not a full harness continuity tester, resistance measurement, insulation test, or certified safety instrument. Do not connect it to mains, energized equipment, unknown circuits, or a harness that remains connected to another power source. Wireless telemetry cannot prove an electrical path.
 

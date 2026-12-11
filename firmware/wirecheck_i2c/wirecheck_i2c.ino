@@ -94,8 +94,15 @@ bool verifyAuthenticated(char *line, char **payloadOut) {
   if (!separator) return false;
   *separator = 0;
   char *payload = separator + 1;
-  unsigned long long nonce = strtoull(nonceText, nullptr, 10);
-  if (!nonce || nonce <= lastNonce || strlen(signature) != 64) return false;
+  if (!*nonceText || strlen(signature) != 64) return false;
+  unsigned long long nonce = 0;
+  for (char *digit = nonceText; *digit; ++digit) {
+    if (!isdigit((unsigned char)*digit)) return false;
+    unsigned int value = (unsigned int)(*digit - '0');
+    if (nonce > (~0ULL - value) / 10ULL) return false;
+    nonce = nonce * 10ULL + value;
+  }
+  if (!nonce || nonce <= lastNonce) return false;
   String signedMessage = String(nonceText) + "\n" + String(payload);
   if (!constantTimeEqual(String(signature), hmacHex(signedMessage))) return false;
   lastNonce = nonce;
@@ -161,10 +168,25 @@ int readSenseMillivolts(int pin) {
   return analogReadMilliVolts(pin);
 }
 
-const char *vccState(int mv) {
+int medianSenseMillivolts(int pin, int &spanMv) {
+  int readings[9];
+  for (int i = 0; i < 9; ++i) {
+    readings[i] = readSenseMillivolts(pin);
+    if (i < 8) delayMicroseconds(500);
+  }
+  for (int i = 1; i < 9; ++i) {
+    int value = readings[i], j = i - 1;
+    while (j >= 0 && readings[j] > value) { readings[j + 1] = readings[j]; --j; }
+    readings[j + 1] = value;
+  }
+  spanMv = readings[8] - readings[0];
+  return readings[4];
+}
+
+const char *vccState(int mv, int spanMv) {
   if (mv < 0) return "unknown";
   if (mv < 2800) return "low";
-  if (mv <= 3600) return "ok";
+  if (mv <= 3600) return spanMv > 100 ? "unstable" : "ok";
   return "high";
 }
 
@@ -177,19 +199,14 @@ const char *gndState(int mv) {
 
 void drive(int index) {
   if (index < 0 || index >= partCount) return;
-  if (parts[index].type != 'Z' && parts[index].type != 'O') return;
+  // Only the explicitly selected buzzer probe is actuated. LED/relay outputs
+  // may control arbitrary loads and are always left for manual confirmation.
+  if (parts[index].type != 'Z') return;
   int pin = parts[index].arg;
   pinMode(pin, OUTPUT);
-  if (parts[index].type == 'Z') {
-    for (int i = 0; i < 1000; ++i) {
-      digitalWrite(pin, HIGH); delayMicroseconds(250);
-      digitalWrite(pin, LOW); delayMicroseconds(250);
-    }
-  } else {
-    for (int i = 0; i < 3; ++i) {
-      digitalWrite(pin, HIGH); delay(250);
-      digitalWrite(pin, LOW); delay(250);
-    }
+  for (int i = 0; i < 1000; ++i) {
+    digitalWrite(pin, HIGH); delayMicroseconds(250);
+    digitalWrite(pin, LOW); delayMicroseconds(250);
   }
   digitalWrite(pin, LOW);
   pinMode(pin, INPUT);
@@ -261,31 +278,116 @@ bool validConfiguration(Part *candidate, int count, int sda, int scl, int vccSen
   return true;
 }
 
+bool parseUnsigned(char *&cursor, int maximum, int &value) {
+  if (!cursor || !isdigit((unsigned char)*cursor)) return false;
+  unsigned long parsed = 0;
+  while (isdigit((unsigned char)*cursor)) {
+    unsigned long digit = (unsigned long)(*cursor - '0');
+    if (parsed > ((unsigned long)maximum - digit) / 10UL) return false;
+    parsed = parsed * 10UL + digit;
+    ++cursor;
+  }
+  value = (int)parsed;
+  return true;
+}
+
+void skipSpaces(char *&cursor) {
+  while (*cursor == ' ') ++cursor;
+}
+
+bool parseConfigurationHeader(char *line, int &id, int &sda, int &scl, char *&body) {
+  if (line[0] != 'C' || line[1] != ' ') return false;
+  char *cursor = line + 2;
+  if (!parseUnsigned(cursor, 0x7fffffff, id) || *cursor != ' ') return false;
+  skipSpaces(cursor);
+  if (!parseUnsigned(cursor, 255, sda) || *cursor != ' ') return false;
+  skipSpaces(cursor);
+  if (!parseUnsigned(cursor, 255, scl)) return false;
+  if (*cursor == '\0') { body = cursor; return true; }
+  if (*cursor != ' ') return false;
+  skipSpaces(cursor);
+  body = cursor;
+  return true;
+}
+
+bool parseSimpleCommand(char *line, char commandType, int &first, int *second) {
+  if (line[0] != commandType || line[1] != ' ') return false;
+  char *cursor = line + 2;
+  if (!parseUnsigned(cursor, 255, first)) return false;
+  if (!second) return *cursor == '\0';
+  if (*cursor != ' ') return false;
+  skipSpaces(cursor);
+  if (!parseUnsigned(cursor, 255, *second)) return false;
+  return *cursor == '\0';
+}
+
+uint32_t wirecheckCrc32(const char *text) {
+  uint32_t crc = 0xFFFFFFFFUL;
+  while (*text) {
+    crc ^= (uint8_t)*text++;
+    for (int bit = 0; bit < 8; ++bit)
+      crc = (crc >> 1) ^ ((crc & 1) ? 0xEDB88320UL : 0);
+  }
+  return (~crc) & 0x7FFFFFFFUL;
+}
+
+int expectedConfigId(int sda, int scl, const char *body) {
+  char canonical[300];
+  int length = snprintf(canonical, sizeof(canonical), "%d %d %s", sda, scl, body);
+  if (length < 0 || length >= (int)sizeof(canonical)) return -1;
+  return (int)wirecheckCrc32(canonical);
+}
+
+bool pinReserved(int pin) {
+  if (pin == sdaPin || pin == sclPin || pin == vccSensePin || pin == gndSensePin) return true;
+  for (int i = 0; i < partCount; ++i)
+    if (parts[i].type != 'I' && parts[i].arg == pin) return true;
+  return false;
+}
+
 void apply(char *line) {
-  int index, sda, scl, used = 0;
-  long id;
-  if (sscanf(line, "T %d", &index) == 1) { drive(index); return; }
-  if (sscanf(line, "M %d", &index) == 1) { buzzerProbeIndex = index; return; }
-  if (sscanf(line, "P %d %d", &index, &sda) == 2) {
-    if (usablePin(index) && usablePin(sda) && index != sda && index != sdaPin && index != sclPin && sda != sdaPin && sda != sclPin) {
-      pairA = index; pairB = sda; pairRequested = true;
+  int index, second;
+  if (parseSimpleCommand(line, 'T', index, nullptr)) { drive(index); return; }
+  if (parseSimpleCommand(line, 'M', index, nullptr)) { buzzerProbeIndex = index; return; }
+  if (parseSimpleCommand(line, 'P', index, &second)) {
+    if (usablePin(index) && usablePin(second) && index != second &&
+        !pinReserved(index) && !pinReserved(second)) {
+      pairA = index; pairB = second; pairRequested = true;
     }
     return;
   }
-  if (sscanf(line, "C %ld %d %d %n", &id, &sda, &scl, &used) < 3) return;
+  int id, sda, scl;
+  char *body = nullptr;
+  if (!parseConfigurationHeader(line, id, sda, scl, body)) return;
+  String originalBody(body);
   Part candidate[MAX_PARTS];
   int count = 0;
   int nextVccSense = -1, nextGndSense = -1;
-  for (char *item = strtok(line + used, ";\r\n"); item && count < MAX_PARTS;
-       item = strtok(nullptr, ";\r\n")) {
-    char type;
-    int arg;
-    if (sscanf(item, "%c:%d", &type, &arg) != 2) return;
-    if (type == 'V') { nextVccSense = arg; continue; }
-    if (type == 'G') { nextGndSense = arg; continue; }
-    candidate[count++] = {type, arg};
+  char *item = body;
+  while (*item) {
+    char *separator = strchr(item, ';');
+    if (separator) *separator = '\0';
+    if (!item[0] || item[1] != ':' || !item[2]) return;
+    char type = item[0];
+    char *number = item + 2;
+    int arg, maximum = (type == 'I') ? 126 : 255;
+    if (!parseUnsigned(number, maximum, arg) || *number != '\0') return;
+    if (type == 'V') {
+      if (nextVccSense != -1) return;
+      nextVccSense = arg;
+    } else if (type == 'G') {
+      if (nextGndSense != -1) return;
+      nextGndSense = arg;
+    } else {
+      if (count >= MAX_PARTS) return;
+      candidate[count++] = {type, arg};
+    }
+    if (!separator) break;
+    item = separator + 1;
+    if (!*item) return;
   }
   if (!validConfiguration(candidate, count, sda, scl, nextVccSense, nextGndSense)) return;
+  if (expectedConfigId(sda, scl, originalBody.c_str()) != id) return;
   configId = id;
   sdaPin = sda;
   sclPin = scl;
@@ -302,18 +404,38 @@ void apply(char *line) {
 
 void readCommands() {
   static char buffer[240];
-  if (Serial.available()) {
-    int n = Serial.readBytesUntil('\n', buffer, sizeof(buffer) - 1);
-    buffer[n] = 0;
-    apply(buffer);
+  static size_t serialLength = 0;
+  static bool serialOverflow = false;
+  while (Serial.available()) {
+    int value = Serial.read();
+    if (value == '\n') {
+      if (!serialOverflow && serialLength) {
+        buffer[serialLength] = 0;
+        apply(buffer);
+      }
+      serialLength = 0;
+      serialOverflow = false;
+    } else if (value == '\r') {
+      continue;
+    } else if (value == 0) {
+      serialOverflow = true;
+    } else if (serialLength < sizeof(buffer) - 1 && !serialOverflow) {
+      buffer[serialLength++] = (char)value;
+    } else {
+      serialOverflow = true;
+    }
   }
   if (wifiConfigured) {
     int packetSize = udp.parsePacket();
     if (packetSize) {
       IPAddress sender = udp.remoteIP();
       int n = udp.read(buffer, sizeof(buffer) - 1);
-      if (n > 0) {
+      while (udp.available()) udp.read();
+      if (n > 0 && packetSize < (int)sizeof(buffer) && n == packetSize &&
+          !memchr(buffer, 0, n)) {
         buffer[n] = 0;
+        while (n > 0 && (buffer[n - 1] == '\r' || buffer[n - 1] == '\n')) buffer[--n] = 0;
+        if (strchr(buffer, '\r') || strchr(buffer, '\n')) return;
         char *payload = nullptr;
         if (verifyAuthenticated(buffer, &payload)) {
           dashboardIp = sender;
@@ -377,23 +499,32 @@ void loop() {
   String pairTelemetry = pairRequested ? probePair(pairA, pairB) :
                          "{\"result\":\"none\",\"a\":-1,\"b\":-1,\"agreement\":0}";
   pairRequested = false;
-  int vccMv = vccSensePin >= 0 ? (readSenseMillivolts(vccSensePin) * 403 / 100) : -1;
   int gndMv = -1;
   if (gndSensePin >= 0) {
-    pinMode(gndSensePin, INPUT_PULLUP);
-    gndMv = readSenseMillivolts(gndSensePin);
+    pinMode(gndSensePin, INPUT_PULLUP);  // internal weak pull-up; never push-pull drive an unknown circuit
+    int senseSpan = 0;
+    gndMv = medianSenseMillivolts(gndSensePin, senseSpan);
     pinMode(gndSensePin, INPUT);
   }
-  char out[1500];
-  snprintf(out, sizeof(out),
-           "{\"cfg\":%ld,\"sda\":%d,\"scl\":%d,\"found\":[%s],\"reversed\":[%s],\"r\":[%s],\"line\":{\"sda_drive_low\":%d,\"scl_drive_low\":%d,\"sda_released_high\":%d,\"scl_released_high\":%d,\"sda_external_high\":%d,\"scl_external_high\":%d},\"rail\":{\"vcc_mv\":%d,\"vcc_state\":\"%s\",\"gnd_mv\":%d,\"gnd_state\":\"%s\"},\"gpio_pair\":%s}",
+  int adcSpanMv = 0;
+  int vccAdcMv = vccSensePin >= 0 ? medianSenseMillivolts(vccSensePin, adcSpanMv) : -1;
+  int vccMv = vccAdcMv >= 0 ? (vccAdcMv * 133 + 16) / 33 : -1;
+  int vccSpanMv = vccSensePin >= 0 ? (adcSpanMv * 133 + 16) / 33 : -1;
+  char out[2048];
+  int written = snprintf(out, sizeof(out),
+           "{\"cfg\":%ld,\"sda\":%d,\"scl\":%d,\"found\":[%s],\"reversed\":[%s],\"r\":[%s],\"line\":{\"sda_drive_low\":%d,\"scl_drive_low\":%d,\"sda_released_high\":%d,\"scl_released_high\":%d,\"sda_external_high\":%d,\"scl_external_high\":%d},\"rail\":{\"vcc_mv\":%d,\"vcc_span_mv\":%d,\"vcc_state\":\"%s\",\"gnd_mv\":%d,\"gnd_state\":\"%s\"},\"gpio_pair\":%s}",
            configId,
            sdaProbe.releasedHigh, sclProbe.releasedHigh,
            found.c_str(), reversed.c_str(), results.c_str(),
            sdaProbe.driveLow, sclProbe.driveLow,
            sdaProbe.releasedHigh, sclProbe.releasedHigh,
            sdaProbe.externalHigh, sclProbe.externalHigh,
-           vccMv, vccState(vccMv), gndMv, gndState(gndMv), pairTelemetry.c_str());
+           vccMv, vccSpanMv, vccState(vccMv, vccSpanMv), gndMv, gndState(gndMv), pairTelemetry.c_str());
+  if (written < 0 || written >= (int)sizeof(out)) {
+    Serial.println("{\"error\":\"telemetry_truncated\"}");
+    delay(700);
+    return;
+  }
   Serial.println(out);
   if (wifiConfigured) {
     if (dashboardIp == IPAddress(0, 0, 0, 0)) udp.beginPacket(WiFi.broadcastIP(), UDP_PORT);

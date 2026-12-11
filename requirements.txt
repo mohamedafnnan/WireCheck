@@ -1,5 +1,5 @@
-streamlit>=1.40
-pyserial>=3.5
-plotly>=5.18
-pandas>=2.0
-websockets>=13.0
+streamlit==1.68.0
+pyserial==3.5
+plotly==7.2.0
+pandas==3.1.2
+websockets==17.4

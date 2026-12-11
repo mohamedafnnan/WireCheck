@@ -40,8 +40,8 @@ def next_nonce(previous):
 
 async def bridge_client(websocket):
     origin = getattr(getattr(websocket, "request", None), "headers", {}).get("Origin")
-    if origin and origin not in ALLOWED_ORIGINS:
-        await websocket.send(json.dumps({"type": "error", "message": "Browser origin is not allowed."}))
+    if not origin or origin not in ALLOWED_ORIGINS:
+        await websocket.send(json.dumps({"type": "error", "message": "Missing or disallowed browser origin."}))
         return
     if not TOKEN:
         await websocket.send(json.dumps({"type": "error", "message": "WIRECHECK_WIFI_TOKEN is not set."}))

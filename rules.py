@@ -30,6 +30,8 @@ def validate_project(project):
     errors = []
     if not isinstance(project, dict):
         return ["Project must be a JSON object"]
+    if set(project) - {"sda", "scl", "vcc_sense", "gnd_sense", "parts"}:
+        errors.append("Project contains unsupported fields")
     sda, scl, parts = project.get("sda"), project.get("scl"), project.get("parts")
     vcc_sense, gnd_sense = project.get("vcc_sense"), project.get("gnd_sense")
     if not _integer(sda) or sda not in PINS:
@@ -53,14 +55,16 @@ def validate_project(project):
         if not isinstance(part, dict):
             errors.append(f"{prefix} must be an object")
             continue
+        if set(part) - {"name", "type", "arg"}:
+            errors.append(f"{prefix} contains unsupported fields")
         name, kind, arg = part.get("name"), part.get("type"), part.get("arg")
         if not isinstance(name, str) or not name.strip():
             errors.append(f"{prefix} needs a non-empty name")
-        elif name in names:
+        elif name.strip().casefold() in names:
             errors.append(f"Duplicate component name: {name}")
         else:
-            names.add(name)
-        if kind not in TYPES:
+            names.add(name.strip().casefold())
+        if not isinstance(kind, str) or kind not in TYPES:
             errors.append(f"{prefix} has an unknown component type")
             continue
         if not _integer(arg):
@@ -89,8 +93,9 @@ def validate_project(project):
     return errors
 
 
-def problems(parts, sda, scl):
-    project_errors = validate_project({"parts": parts, "sda": sda, "scl": scl})
+def problems(parts, sda, scl, vcc_sense=None, gnd_sense=None):
+    project_errors = validate_project({"parts": parts, "sda": sda, "scl": scl,
+                                        "vcc_sense": vcc_sense, "gnd_sense": gnd_sense})
     return project_errors
 
 
@@ -124,8 +129,10 @@ def _i2c(part, sample, parts, sda, scl):
     sda_drive = line.get("sda_drive_low", True)
     scl_drive = line.get("scl_drive_low", True)
     rail = sample.get("rail") or {}
-    vcc_wire = "ok" if rail.get("vcc_state") == "ok" else "check"
-    gnd_wire = "ok" if rail.get("gnd_state") == "ok" else "check"
+    vcc_wire = ("ok" if rail.get("vcc_state") == "ok" else
+                "unknown" if not rail or rail.get("vcc_state") == "unknown" else "check")
+    gnd_wire = ("ok" if rail.get("gnd_state") == "ok" else
+                "unknown" if not rail or rail.get("gnd_state") == "unknown" else "check")
     addr = part["arg"]
     if sda_drive is False:
         return _d("fault", "SDA_STUCK_HIGH", "SDA cannot be pulled LOW",
@@ -195,8 +202,9 @@ def diagnose(parts, sample, age, sda=21, scl=22):
                    "Pressed (or shorted to GND)" if value else "Released",
                    "Hold the button for 2 seconds, then let go.", SIGNAL="unknown")
         else:
-            d = _d("check", "NEEDS_YOU", "Cannot report back",
-                   "Press Test, then say whether it worked.", SIGNAL="unknown")
+            instruction = ("Test the buzzer manually and confirm what happened." if kind == "Z" else
+                           "Check the LED or relay manually and confirm what happened.")
+            d = _d("check", "NEEDS_YOU", "Cannot report back", instruction, SIGNAL="unknown")
         out.append(d)
     return out
 
@@ -233,10 +241,12 @@ def validate_sample(sample, parts):
             return "board rail voltage fields are invalid"
         if rail.get("vcc_mv") < -1 or rail.get("gnd_mv") < -1:
             return "board rail voltage cannot be negative"
-        if rail.get("vcc_state") not in {"ok", "low", "high", "unknown"}:
+        if rail.get("vcc_state") not in {"ok", "low", "high", "unstable", "unknown"}:
             return "board VCC state is invalid"
         if rail.get("gnd_state") not in {"ok", "open", "check", "unknown"}:
             return "board ground state is invalid"
+        if "vcc_span_mv" in rail and (not _integer(rail["vcc_span_mv"]) or rail["vcc_span_mv"] < -1):
+            return "board VCC variation field is invalid"
     pair = sample.get("gpio_pair")
     if pair is not None:
         if not isinstance(pair, dict) or pair.get("result") not in GPIO_PAIR_RESULTS:

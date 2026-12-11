@@ -11,7 +11,7 @@ from pathlib import Path
 import serial
 from serial.tools import list_ports
 
-from rules import PINS, command, diagnose, signed_command, validate_sample
+from rules import PINS, command, diagnose, signed_command, validate_project, validate_sample
 
 SIMULATOR = "Simulator (no hardware)"
 WIFI = "Wi-Fi (over the air)"
@@ -42,6 +42,7 @@ class Station:
         self.lock = threading.RLock()
         self.port, self.parts, self.sda, self.scl = SIMULATOR, [], 21, 22
         self.vcc_sense, self.gnd_sense = None, None
+        self._vcc_history = []
         self.sim, self.error, self.outbox = {}, "", []
         self._reset()
         threading.Thread(target=self._loop, daemon=True).start()
@@ -63,6 +64,7 @@ class Station:
 
     def _reset(self):
         self.sample, self.sample_at, self.since = None, 0.0, time.time()
+        self._vcc_history = []
         self.status, self.pending, self.history = {}, {}, {}
         self.sim = {}
         self.confirmed, self.buttons, self.test, self.board_ip = {}, {}, None, None
@@ -71,6 +73,10 @@ class Station:
         self.outbox = []
 
     def configure(self, port, parts, sda, scl, vcc_sense=None, gnd_sense=None):
+        errors = validate_project(dict(parts=parts, sda=sda, scl=scl,
+                                       vcc_sense=vcc_sense, gnd_sense=gnd_sense))
+        if errors:
+            raise ValueError("Invalid station configuration: " + "; ".join(errors))
         with self.lock:
             if (port, parts, sda, scl, vcc_sense, gnd_sense) != (self.port, self.parts, self.sda, self.scl, self.vcc_sense, self.gnd_sense):
                 self.port, self.sda, self.scl, self.error = port, sda, scl, ""
@@ -79,9 +85,12 @@ class Station:
                 self._reset()
 
     def trigger(self, index):
-        """Ask the board to switch on one output."""
+        """Queue only the controlled buzzer output test; other loads stay manual."""
         with self.lock:
+            if index < 0 or index >= len(self.parts) or self.parts[index]["type"] != "Z":
+                return False
             self.outbox.append(f"T {index}\n".encode())
+            return True
 
     def identify_buzzer(self, index):
         """Start the controlled firmware probe for a configured buzzer."""
@@ -94,7 +103,8 @@ class Station:
     def probe_gpio_pair(self, a, b):
         """Queue a weak-pull screening probe, refusing occupied or unsafe pins."""
         with self.lock:
-            occupied = {self.sda, self.scl} | {p["arg"] for p in self.parts if p["type"] != "I"}
+            occupied = {self.sda, self.scl, self.vcc_sense, self.gnd_sense} | {
+                p["arg"] for p in self.parts if p["type"] != "I"}
             if a not in PINS or b not in PINS or a == b or a in occupied or b in occupied:
                 return False
             self.gpio_pair_pending = (a, b)
@@ -151,6 +161,14 @@ class Station:
         if validate_sample(s, self.parts):
             return None
         with self.lock:
+            rail = s.get("rail")
+            if self.vcc_sense is not None and rail and rail.get("vcc_mv", -1) >= 0:
+                self._vcc_history.append(rail["vcc_mv"])
+                del self._vcc_history[:-8]
+                span = max(self._vcc_history) - min(self._vcc_history)
+                rail["vcc_span_mv"] = max(rail.get("vcc_span_mv", 0), span)
+                if span > 100 and rail.get("vcc_state") == "ok":
+                    rail["vcc_state"] = "unstable"
             self.sample, self.sample_at = s, time.time()
             pair = s.get("gpio_pair")
             if pair is not None and self.gpio_pair_pending == (pair["a"], pair["b"]):

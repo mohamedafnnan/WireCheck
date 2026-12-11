@@ -1,63 +1,127 @@
-name: Deploy WireCheck site
+name: Test, build, and deploy WireCheck Pages
 
 on:
   push:
     branches: [main]
-    paths:
-      - 'site/**'
-      - '.github/workflows/pages.yml'
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: wirecheck-pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Install Python dependencies
         run: python -m pip install -r requirements.txt
-      - name: Python tests and compilation
+      - name: Python tests
+        run: python -m unittest discover tests -v
+      - name: Python compilation
+        run: >-
+          python -m py_compile app.py station.py rules.py logic_analyzer.py audio_detection.py
+          buzzer_audio.py wirecheck_import.py tests/test_all.py tests/test_browser_bridge.py
+          tools/wirecheck_web_bridge.py
+      - name: Browser JavaScript syntax and regression tests
         run: |
-          python -m unittest discover tests -v
-          python -m py_compile app.py station.py rules.py logic_analyzer.py audio_detection.py buzzer_audio.py wirecheck_import.py tests/test_all.py
-      - name: Browser tests
-        run: node --test tests/browser_dashboard.test.cjs
+          node --check site/app.js
+          node --test tests/browser_dashboard.test.cjs
       - name: Validate example artifact
         run: python skills/wirecheck-diagram-import/scripts/validate_wirecheck.py wirecheck.project.example.json
-  build:
+      - name: Check whitespace
+        run: git diff --check
+
+  firmware-build:
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned PlatformIO
+        run: python -m pip install platformio==6.1.18
+      - name: Compile ESP32 Dev Module (Arduino-ESP32 2.0.17)
+        run: pio run -e esp32dev
+
+  site-build:
+    needs: [test, firmware-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Assemble deployable site
+        run: |
+          mkdir -p site/firmware
+          cp firmware/wirecheck_i2c/wirecheck_i2c.ino site/firmware/wirecheck_i2c.ino
+          cmp firmware/wirecheck_i2c/wirecheck_i2c.ino site/firmware/wirecheck_i2c.ino
+          cmp index.html site/index.html
+          test -s site/index.html
+          test -s site/app.js
+          test -s site/firmware/wirecheck_i2c.ino
+      - name: Upload packaged site for Pages job
+        uses: actions/upload-artifact@v4
+        with:
+          name: wirecheck-pages-site
+          path: site/
+          if-no-files-found: error
+          retention-days: 1
+
+  pages-upload:
+    if: github.event_name != 'pull_request'
+    needs: [test, firmware-build, site-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
       - name: Configure Pages
         uses: actions/configure-pages@v6
+      - name: Download packaged site
+        uses: actions/download-artifact@v4
         with:
-          enablement: true
-      - name: Upload site artifact
+          name: wirecheck-pages-site
+          path: site
+      - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
           path: site
 
   deploy:
-    needs: build
+    if: github.event_name != 'pull_request'
+    needs: [test, firmware-build, site-build, pages-upload]
+    runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     steps:
       - name: Deploy to GitHub Pages
         id: deployment

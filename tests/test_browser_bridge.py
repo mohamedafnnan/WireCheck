@@ -17,7 +17,8 @@ class FakeWebSocket:
     def __init__(self, messages, origin=None):
         self.messages = iter(json.dumps(message) for message in messages)
         self.sent = []
-        self.request = type("Request", (), {"headers": {"Origin": origin} })()
+        headers = {} if origin is None else {"Origin": origin}
+        self.request = type("Request", (), {"headers": headers})()
 
     def __aiter__(self):
         return self
@@ -43,7 +44,7 @@ class BrowserBridgeForwarding(unittest.IsolatedAsyncioTestCase):
         board.bind(("127.0.0.1", 0))
         board.settimeout(2)
         port = board.getsockname()[1]
-        browser = FakeWebSocket([])
+        browser = FakeWebSocket([], origin="https://mohamedafnnan.github.io")
         try:
             with patch.object(bridge, "TOKEN", token), patch.object(bridge, "UDP_PORT", port):
                 async def messages():
@@ -80,10 +81,20 @@ class BrowserBridgeForwarding(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(token, json.dumps(browser.sent))
 
     async def test_command_without_session_is_rejected(self):
-        browser = FakeWebSocket([{"type": "command", "payload": "T 1"}])
+        browser = FakeWebSocket([{"type": "command", "payload": "T 1"}],
+                                origin="https://mohamedafnnan.github.io")
         with patch.object(bridge, "TOKEN", "secret"):
             await bridge.bridge_client(browser)
         self.assertTrue(any("not authenticated" in item.get("message", "") for item in browser.sent))
+
+    async def test_missing_and_disallowed_origins_are_rejected(self):
+        for origin in (None, "https://attacker.example"):
+            browser = FakeWebSocket([{"type": "command", "payload": "T 1"}], origin=origin)
+            with patch.object(bridge, "TOKEN", "secret"):
+                await bridge.bridge_client(browser)
+            self.assertEqual(len(browser.sent), 1)
+            self.assertIn("origin", browser.sent[0]["message"].lower())
+            self.assertNotIn("session", browser.sent[0])
 
 
 if __name__ == "__main__":
