@@ -91,6 +91,56 @@ def overview_figure(view):
     return fig
 
 
+def topology_3d_figure(view):
+    """Schematic 3D view driven by the same live status data as the 2D view."""
+    fig = go.Figure()
+    positions = {"ESP32": (0, 0, 0)}
+    n = max(len(view), 1)
+    for i, d in enumerate(view):
+        positions[d["name"]] = (4, (i - (n - 1) / 2) * 2.0, 0.6)
+    rails = {"VCC": (-2, 3.0, 1.5), "GND": (-2, 1.0, 1.5),
+             "SDA": (-2, -1.0, 1.5), "SCL": (-2, -3.0, 1.5)}
+    used_rails = {wire for d in view for wire in d["wires"] if wire in rails}
+
+    def add_edge(start, end, label, state):
+        colour = COLOURS.get(state, COLOURS["unknown"])
+        fig.add_trace(go.Scatter3d(
+            x=[start[0], end[0]], y=[start[1], end[1]], z=[start[2], end[2]],
+            mode="lines", line=dict(color=colour, width=8,
+                                     dash="solid" if state == "ok" else "dash"),
+            hovertemplate=f"{label} · {LABELS.get(state, state)}<extra></extra>",
+            showlegend=False))
+
+    for rail in used_rails:
+        add_edge(positions["ESP32"], rails[rail], f"ESP32 → {rail}", "ok")
+    for d in view:
+        component = positions[d["name"]]
+        for wire, state in d["wires"].items():
+            start = rails[wire] if wire in rails else positions["ESP32"]
+            add_edge(start, component, f"{d['name']} · {wire}", state)
+
+    if used_rails:
+        rail_points = [rails[name] for name in used_rails]
+        fig.add_trace(go.Scatter3d(
+            x=[p[0] for p in rail_points], y=[p[1] for p in rail_points], z=[p[2] for p in rail_points],
+            mode="markers+text", marker=dict(size=9, color="#687386"), text=list(used_rails),
+            textposition="middle left", hoverinfo="text", hovertext=[f"Shared {name} rail" for name in used_rails],
+            showlegend=False))
+    fig.add_trace(go.Scatter3d(
+        x=[0], y=[0], z=[0], mode="markers+text", marker=dict(size=18, color="#506784", symbol="diamond"),
+        text=["ESP32"], textposition="bottom center", hoverinfo="text", showlegend=False))
+    fig.add_trace(go.Scatter3d(
+        x=[positions[d["name"]][0] for d in view], y=[positions[d["name"]][1] for d in view],
+        z=[positions[d["name"]][2] for d in view], mode="markers+text",
+        marker=dict(size=13, color=[COLOURS[d["state"]] for d in view]),
+        text=[d["name"] for d in view], textposition="middle right", hoverinfo="text",
+        hovertext=[f"{d['name']} · {LABELS[d['state']]}" for d in view], showlegend=False))
+    fig.update_layout(height=max(520, 150 + 95 * n), margin=dict(l=0, r=0, t=10, b=0), showlegend=False,
+                      scene=dict(xaxis=dict(visible=False), yaxis=dict(visible=False), zaxis=dict(visible=False),
+                                 bgcolor="rgba(0,0,0,0)", camera=dict(eye=dict(x=1.55, y=1.55, z=1.2))))
+    return fig
+
+
 with st.sidebar:
     st.header("Board")
     port = st.selectbox("Connection", ports())
@@ -162,7 +212,7 @@ if port == SIMULATOR:
 if not parts:
     st.info("Add a component in the sidebar to start.")
     st.stop()
-live, test, history = st.tabs(["Live wiring", "Pre-deployment test", "History and report"])
+live, topology, test, history = st.tabs(["Live wiring", "3D wiring", "Pre-deployment test", "History and report"])
 
 
 @st.fragment(run_every=1)
@@ -196,6 +246,14 @@ def live_view():
                 if c.button("Nothing happened", key=f"x-{i}", width="stretch"):
                     station.confirm(d["name"], False)
                     st.rerun(scope="fragment")
+
+
+@st.fragment(run_every=1)
+def topology_view():
+    st.write("This is a live schematic, not a camera view. A simulator fault or a real wiring change updates the matching connection colour.")
+    view = station.view()
+    st.plotly_chart(topology_3d_figure(view), width="stretch", config={"displayModeBar": True})
+    st.caption("Green = working · red = fault · amber = check this connection · grey = no board data")
 
 
 @st.fragment(run_every=1)
@@ -241,6 +299,8 @@ def history_view():
 
 with live:
     live_view()
+with topology:
+    topology_view()
 with test:
     test_view()
 with history:
