@@ -187,3 +187,119 @@ Open the local Streamlit URL. The **Import AI-generated wiring** panel is in the
 If the AI platform does not accept `.skill` archives, upload `wirecheck-diagram-import.md` or paste the contents of `wirecheck-diagram-import.txt` as a reusable instruction. `wirecheck-diagram-import.json` is a machine-readable manifest; it is not the project artifact to upload into the dashboard.
 
 The skill does not install firmware or grant hardware access. Upload the ESP32 firmware separately through Arduino IDE after installing the Espressif ESP32 board package, and keep Wi-Fi secrets local.
+
+## Beginner quick start: exactly where to run each step
+
+The commands below are terminal commands. Run them in a terminal on the computer where the WireCheck project is stored. Do not paste them into the AI chat, the browser address bar, or the Streamlit page.
+
+### Step 1: Open the project folder
+
+**Run in Terminal 1.** On Linux or macOS, enter:
+
+```bash
+cd /home/ubuntu/wirecheck_continue/wirecheck_i2c
+```
+
+On Windows, open PowerShell and enter the equivalent folder path where you copied the project, for example:
+
+```powershell
+cd C:\path\to\wirecheck_i2c
+```
+
+### Step 2: Create the Python environment
+
+**Still in Terminal 1, from the project folder**, run this once:
+
+```bash
+python3 -m venv .venv
+```
+
+If Windows does not recognize `python3`, use:
+
+```powershell
+py -3 -m venv .venv
+```
+
+### Step 3: Install Python packages
+
+**Still in Terminal 1, from the project folder**, run:
+
+Linux/macOS:
+
+```bash
+.venv/bin/pip install -r requirements.txt
+```
+
+Windows PowerShell:
+
+```powershell
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+### Step 4: Start WireCheck
+
+**Still in Terminal 1, from the project folder**, run:
+
+Linux/macOS:
+
+```bash
+.venv/bin/streamlit run app.py
+```
+
+Windows PowerShell:
+
+```powershell
+.venv\Scripts\streamlit.exe run app.py
+```
+
+Keep this terminal open. Streamlit prints a local URL such as `http://localhost:8501`. Open that URL in a web browser.
+
+### Step 5: Upload the AI skill
+
+**Run this step in the AI coding tool's web or desktop interface, not in the terminal.** Upload `wirecheck-diagram-import.skill` using the tool's **Upload skill**, **Add skill**, or **Import skill** button. If that tool does not accept `.skill`, use `wirecheck-diagram-import.md` as the skill instructions.
+
+In the AI chat, ask it to generate the code first. Then ask it to invoke the WireCheck Diagram Import skill and create `wirecheck.project.json`.
+
+### Step 6: Import the generated project into WireCheck
+
+**Run this step in the WireCheck browser page.** In the left sidebar:
+
+1. Open **Import AI-generated wiring**.
+2. Click **Browse files** or the file-upload control.
+3. Select `wirecheck.project.json` from your computer.
+4. Click **Import into dashboard**.
+5. Open **Live wiring**, **3D wiring**, or **Pre-deployment test** to see the imported project.
+
+You may also upload a `.md` or `.txt` file if it contains one fenced `json` block with the artifact. Do not upload the AI's source-code file as the project artifact.
+
+### Step 7: Run the tests
+
+**Open Terminal 2** so the running dashboard in Terminal 1 can stay open. In Terminal 2, go to the project folder first:
+
+```bash
+cd /home/ubuntu/wirecheck_continue/wirecheck_i2c
+```
+
+Then run the full Python tests:
+
+```bash
+.venv/bin/python -m unittest discover tests -v
+```
+
+Then run the Python syntax check:
+
+```bash
+.venv/bin/python -m py_compile app.py station.py rules.py audio_detection.py buzzer_audio.py wirecheck_import.py tests/test_all.py
+```
+
+To validate an AI artifact specifically, run this **from the project folder in Terminal 2**:
+
+```bash
+.venv/bin/python skills/wirecheck-diagram-import/scripts/validate_wirecheck.py wirecheck.project.example.json
+```
+
+The expected result is `valid wirecheck.project v1`.
+
+### Step 8: Stop WireCheck
+
+When finished, return to **Terminal 1** and press `Ctrl+C`. This stops the local Streamlit server. It does not erase your project or uploaded artifact.
