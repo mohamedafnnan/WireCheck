@@ -70,6 +70,20 @@ WIRECHECK_WIFI_TOKEN=<same-token> streamlit run app.py
 
 Arduino CLI and PlatformIO were not available during the last project check, so ESP32 compilation still needs to be verified on a machine with the board package installed.
 
+## Use real hardware from the browser dashboard
+
+The public browser dashboard supports direct USB serial through the browser's Web Serial API. Use a supported Chromium-based desktop browser over HTTPS, choose **USB serial (Web Serial)**, click **Connect**, and select the ESP32 port. The connection is started only after that user action, and serial data remains in the browser.
+
+The browser cannot open arbitrary UDP sockets, so browser Wi-Fi uses the optional localhost bridge while retaining the existing authenticated UDP protocol. Install the requirements, then open a terminal in the project folder and run:
+
+```bash
+WIRECHECK_WIFI_TOKEN=<same-token-as-firmware> .venv/bin/python tools/wirecheck_web_bridge.py
+```
+
+In the browser dashboard choose **Wi-Fi via local bridge**, enter the ESP32 IP address, and click **Connect**. The bridge listens only on `127.0.0.1`, keeps the token out of the browser, adds HMAC-SHA256 authentication and a monotonic nonce to each command, and forwards telemetry only from the selected ESP32. Stop it with `Ctrl+C` when finished. The browser Wi-Fi path does not weaken or bypass the firmware authentication.
+
+If Web Serial is unavailable, use the local Streamlit dashboard with USB serial or the existing authenticated Wi-Fi transport. The browser and bridge must still be used only with disconnected, unpowered, current-limited low-voltage wiring.
+
 ## What each component can tell you
 
 | Type | How it is checked | Limit |
