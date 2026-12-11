@@ -23,92 +23,23 @@
   border-radius: 8px !important;
   background: #101a29 !important;
   box-shadow: 0 12px 30px #07101d55 !important;
-  cursor: grab !important;
 }
-.topology-stage.dragging { cursor: grabbing !important; }
-.topology-grid {
-  position: absolute;
-  inset: -80px;
-  transform: perspective(850px) rotateX(3deg);
-  transform-origin: center;
-  background-color: #101a29;
-  background-image:
-    linear-gradient(#24364d55 1px, transparent 1px),
-    linear-gradient(90deg, #24364d55 1px, transparent 1px),
-    linear-gradient(#33496333 1px, transparent 1px),
-    linear-gradient(90deg, #33496333 1px, transparent 1px);
-  background-size: 40px 40px, 40px 40px, 8px 8px, 8px 8px;
-}
-.topology-scene {
-  position: absolute;
-  inset: 0;
-  transform-origin: 0 0;
-  transition: transform .12s ease;
-}
-.topology-scene svg {
+#topology-canvas {
   position: absolute;
   z-index: 1;
   inset: 0;
+  display: block;
   width: 100%;
   height: 100%;
-  overflow: visible;
-  pointer-events: none;
+  outline: none;
+  touch-action: none;
+  cursor: grab;
 }
-.topology-wire {
-  fill: none;
-  stroke-width: 5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  filter: drop-shadow(0 2px 1px #0008);
-}
-.topology-wire.ok { stroke: #43d17e; }
-.topology-wire.fault { stroke: #f26767; }
-.topology-wire.check { stroke: #e8ae32; stroke-dasharray: 10 7; }
-.topology-wire.unknown { stroke: #7c8b9f; }
-.wire-glow { fill: none; stroke-width: 11; opacity: .13; }
-.esp32-model {
+#topology-canvas.is-dragging { cursor: grabbing; }
+#topology-components {
   position: absolute;
   z-index: 3;
-  top: 50%;
-  left: 50%;
-  width: 340px;
-  height: 520px;
-  max-width: 45%;
-  transform: translate(-50%, -50%);
-  outline: none;
-  background: transparent;
-  --poster-color: transparent;
-  --progress-bar-color: #43d17e;
-  --progress-mask: #101a2933;
-}
-.esp32-model::part(default-progress-bar) { height: 3px; }
-.model-unavailable {
-  position: absolute;
-  z-index: 2;
-  top: 50%;
-  left: 50%;
-  display: none;
-  width: 180px;
-  height: 250px;
-  place-items: center;
-  transform: translate(-50%, -50%);
-  border: 1px dashed #6b829a;
-  border-radius: 10px;
-  color: #b6c9dc;
-  text-align: center;
-  font-size: 12px;
-}
-.esp32-model:not(:defined) + .model-unavailable { display: grid; }
-.model-status {
-  position: absolute;
-  z-index: 5;
-  right: 10px;
-  bottom: 8px;
-  left: 10px;
-  margin: 0;
-  color: #9fb1c4;
-  font-size: 10px;
-  text-align: center;
+  inset: 0;
   pointer-events: none;
 }
 .topology-component {
@@ -124,6 +55,7 @@
   box-shadow: 7px 9px 0 #080f19, 0 8px 18px #0006 !important;
   font-weight: 750 !important;
   cursor: default !important;
+  pointer-events: none;
 }
 .topology-component:before {
   position: absolute;
@@ -156,6 +88,20 @@
 .topology-component.fault { border-color: #ee6464 !important; }
 .topology-component.check { border-color: #dca62b !important; }
 .topology-component.unknown { border-color: #748499 !important; }
+.model-status {
+  position: absolute;
+  z-index: 5;
+  right: 10px;
+  bottom: 8px;
+  left: 10px;
+  margin: 0;
+  color: #9fb1c4;
+  font-size: 10px;
+  text-align: center;
+  text-shadow: 0 1px 4px #000;
+  pointer-events: none;
+}
+.model-status[data-ready="true"] { opacity: 0; }
 .model-credit {
   margin: 8px 0 0 !important;
   color: #6a7c91 !important;
@@ -165,7 +111,6 @@
 @media (max-width: 640px) {
   .topology-stage { height: 620px !important; }
   .topology-toolbar span { display: none; }
-  .esp32-model { width: 250px; height: 360px; max-width: 65%; }
-  .topology-component { transform: none; padding: 8px 9px !important; font-size: 12px !important; }
+  .topology-component { padding: 8px 9px !important; font-size: 12px !important; }
   .topology-component small { font-size: 9px; }
 }

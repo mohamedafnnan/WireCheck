@@ -13,7 +13,7 @@ After setup, open the local web address printed by Streamlit. Add components in 
 ## The dashboard tabs
 
 - **Live wiring** shows cards and a 2D wiring overview. It refreshes once each second.
-- **3D wiring** displays an interactive ESP32-DevKitC V4 CAD model with logical component cards and state-colored wires. Drag the model to rotate it, scroll or pinch to zoom it, and drag the empty grid to pan. Use the workspace zoom and reset buttons to change the full view.
+- **3D wiring in the browser dashboard** uses a Three.js scene to display the ESP32-DevKitC V4 CAD model, generated component meshes, and state-colored curved wire overlays. Drag to orbit, use Shift+drag or right-drag to pan, and scroll or pinch to zoom. Use **+**, **−**, or **Reset view** to adjust the camera.
 - **Pre-deployment test** runs a 10-second check for components that can be switched or pressed.
 - **History and report** stores events and lets you download JSON and CSV files.
 - **Firmware code** shows the actual ESP32 `.ino` file. Click the copy button on the code box, or download the file for Arduino IDE.
@@ -157,14 +157,13 @@ This is a weak-pull screening test, not a resistance measurement, Kelvin continu
 
 The sidebar's **Export pinout** panel downloads the current supported GPIO map and configured roles as Markdown (`wirecheck_pinout.md`), JSON (`wirecheck_pinout.json`), or CSV (`wirecheck_pinout.csv`). These are generated on demand and are not saved to the repository.
 
-To use the 3D view, open the browser dashboard and select **3D wiring**. The ESP32-DevKitC V4 model loads from the dashboard itself; it does not need a separate download or account.
+To use the 3D view, open the browser dashboard and select **3D wiring**. The ESP32-DevKitC V4 model loads from the dashboard itself; it does not need a separate download or account. The page serves the Three.js r128 runtime and matching GLTFLoader locally, with no CDN dependency for the 3D renderer or model.
 
-- Drag on the board model to rotate it. Use the mouse wheel or a pinch gesture to zoom the model.
-- Drag the empty dark-grid area to pan the whole workspace. Use **+** and **−** to scale the workspace, or **Reset view** to restore the original view.
-- Add components in the sidebar. Their cards and colored signal paths appear beside the board. Simulator changes and accepted hardware telemetry update the same component states and wire colors.
+- Drag on the 3D scene to orbit the board. Use Shift+drag or right-drag to pan, and the mouse wheel or a pinch gesture to zoom. **+**, **−**, and **Reset view** change the camera.
+- Add components in the sidebar. The scene builds representative component meshes and curved logical wire paths. Simulator changes and accepted hardware telemetry update the matching cards, meshes, and wire colors.
 - Read the status on each component card. Green means OK, red means fault, amber means check, and grey means the board has not supplied enough information.
 
-The board is Innerscene's ESP32-DevKitC V4 CAD model, released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). See the [model source and dimensions](https://www.innerscene.com/tools/library/3d-parts/esp32-devkitc-v4-layout-1ab70892). The dashboard serves the GLB from `site/assets/esp32-devkitc-v4.glb` and the viewer code locally from `site/vendor/`.
+The board is Innerscene's ESP32-DevKitC V4 CAD model, released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). See the [model source and dimensions](https://www.innerscene.com/tools/library/3d-parts/esp32-devkitc-v4-layout-1ab70892). The dashboard serves the GLB from `site/assets/esp32-devkitc-v4.glb` and the pinned Three.js r128 runtime, GLTFLoader, and license notices from `site/vendor/`.
 
 This is a representative board model based on published dimensions. The colored paths and component cards are logical overlays driven by simulator state or telemetry. They do not show actual physical wire routing, prove a wire's location, or measure a real breadboard. Keep the existing disconnected, unpowered, current-limited low-voltage safety rules when testing hardware.
 
@@ -173,6 +172,7 @@ This is a representative board model based on published dimensions. The colored 
 ```bash
 .venv/bin/python -m unittest discover tests -v
 .venv/bin/python -m py_compile app.py station.py rules.py audio_detection.py buzzer_audio.py tests/test_all.py
+node --test tests/browser_dashboard.test.cjs
 ```
 
 To validate the component JavaScript, extract the inline script from `buzzer_audio_component/index.html` to `/tmp/wirecheck_buzzer_audio_component.js` and run `node --check /tmp/wirecheck_buzzer_audio_component.js`. Arduino CLI and PlatformIO were not available during the last check, so ESP32 compilation and physical audio/GPIO validation remain pending on hardware with the Espressif board package installed. Local `.venv/`, Python caches, databases, `components.json`, and `wirecheck_secrets.h` are ignored and must not be committed.

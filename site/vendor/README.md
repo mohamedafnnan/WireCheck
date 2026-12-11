@@ -1,10 +1,7 @@
-# Local model-viewer runtime
+# Locally bundled Three.js runtime
 
-`model-viewer-4.4.0.min.js` is the minified browser distribution of Google's `@google/model-viewer` version 4.4.0. It is self-hosted so loading the board model does not contact a third-party CDN.
+`three-r128.min.js` is the official browser build from the `three` npm package, version `0.128.0`. `GLTFLoader-r128.js` is its matching `examples/js/loaders/GLTFLoader.js` file.
 
-- Upstream project: <https://github.com/google/model-viewer>
-- Package: <https://www.npmjs.com/package/@google/model-viewer/v/4.4.0>
-- Package license: Apache-2.0, included as `LICENSE-model-viewer.txt`.
-- The minified bundle retains its BSD-3-Clause and MIT SPDX notices. Corresponding license texts are included as `LICENSE-BSD-3-Clause.txt`, `LICENSE-MIT-threejs.txt`, and `LICENSE-MIT-gainmap-js.txt`.
+Both files are distributed under the MIT license. The complete license text is in `LICENSE-threejs-r128.txt`. The renderer and loader are self-hosted and do not load from a third-party CDN at runtime.
 
-The board GLB is an independent CC0 asset. Its source and license are documented in `site/assets/README.md`.
+The ESP32-DevKitC V4 GLB is a separate asset. Its source and CC0 1.0 terms are recorded in `site/assets/README.md`.

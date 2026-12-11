@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="WireCheck browser dashboard simulator for safe, low-voltage wiring diagnostics.">
   <title>WireCheck dashboard</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="topology.css">
 </head>
@@ -33,18 +34,13 @@
         <section id="topology" class="panel" role="tabpanel">
           <div class="panel-intro">
             <h2>3D wiring</h2>
-            <p>Explore a representative ESP32-DevKitC V4 CAD model. Drag the model to rotate it, use the wheel or a pinch gesture to zoom, and drag the empty grid to pan. The colored wires and component cards are logical overlays driven by dashboard state, not measured physical routing or proof of a real wire location.</p>
+            <p>Explore a representative ESP32-DevKitC V4 CAD model in a Three.js scene. Drag to orbit, use Shift+drag or right-drag to pan, and scroll or pinch to zoom. Generated component meshes and colored wire paths follow dashboard state. They are logical overlays, not measured wiring or proof of a physical fault or wire location.</p>
             <p class="model-credit">Model: Innerscene, original ESP32-DevKitC V4 layout · <a href="https://www.innerscene.com/tools/library/3d-parts/esp32-devkitc-v4-layout-1ab70892" target="_blank" rel="noreferrer">source and dimensions</a> · <a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noreferrer">CC0 1.0</a></p>
           </div>
-          <div class="topology-toolbar"><button id="topology-reset">Reset view</button><button id="topology-zoom-out" aria-label="Zoom workspace out">−</button><button id="topology-zoom-in" aria-label="Zoom workspace in">+</button><span>Green = working · red = fault · amber = check · grey = no board data</span></div>
+          <div class="topology-toolbar"><button id="topology-reset">Reset view</button><button id="topology-zoom-out" aria-label="Zoom view out">−</button><button id="topology-zoom-in" aria-label="Zoom view in">+</button><span>Green = working · red = fault · amber = check · grey = no board data</span></div>
           <div class="topology-stage" id="topology-stage">
-            <div class="topology-grid"></div>
-            <div id="topology-scene" class="topology-scene">
-              <svg id="topology-svg" aria-label="Logical ESP32 wiring diagram"></svg>
-              <model-viewer id="esp32-model" class="esp32-model" src="assets/esp32-devkitc-v4.glb" alt="Representative ESP32-DevKitC V4 open-source 3D CAD model" camera-controls camera-orbit="35deg 72deg 90%" camera-target="auto auto auto" field-of-view="30deg" orientation="0deg 90deg 0deg" shadow-intensity="0.65" loading="lazy" reveal="auto" interaction-prompt="when-focused"></model-viewer>
-              <div class="model-unavailable" aria-hidden="true">The interactive model is unavailable.<br>The dashboard’s logical diagnostics still work.</div>
-              <div id="topology-components"></div>
-            </div>
+            <canvas id="topology-canvas" aria-label="Interactive Three.js ESP32 wiring view"></canvas>
+            <div id="topology-components"></div>
             <p id="model-status" class="model-status" aria-live="polite">Loading the local 3D board model…</p>
           </div>
         </section>
@@ -54,7 +50,9 @@
       </main>
     </div>
   </div>
-  <script type="module" src="vendor/model-viewer-4.4.0.min.js"></script>
+  <script src="vendor/three-r128.min.js"></script>
+  <script src="vendor/GLTFLoader-r128.js"></script>
+  <script src="topology-3d.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

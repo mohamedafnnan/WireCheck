@@ -4,7 +4,9 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-const appSource = fs.readFileSync(path.join(__dirname, '..', 'site', 'app.js'), 'utf8');
+const root = path.join(__dirname, '..');
+const appSource = fs.readFileSync(path.join(root, 'site', 'app.js'), 'utf8');
+const topology3DSource = fs.readFileSync(path.join(root, 'site', 'topology-3d.js'), 'utf8');
 
 function dashboard() {
   const elements = new Map();
@@ -28,8 +30,20 @@ function dashboard() {
     },
     querySelectorAll() { return []; },
   };
+  const wirecheck3D = {
+    updates: [],
+    resets: 0,
+    zooms: [],
+    mounts: 0,
+    update(parts, pins) { this.updates.push({ parts: JSON.parse(JSON.stringify(parts)), pins: { ...pins } }); },
+    reset() { this.resets += 1; },
+    zoom(direction) { this.zooms.push(direction); },
+    mount() { this.mounts += 1; },
+  };
+  const window = { WireCheck3D: wirecheck3D, addEventListener() {} };
   const sandbox = {
     document,
+    window,
     navigator: {},
     structuredClone,
     TextEncoder,
@@ -44,7 +58,7 @@ function dashboard() {
     alert() {},
   };
   vm.runInNewContext(`${appSource}\nglobalThis.__wirecheck = { state, applyTelemetry, renderTopology, command };`, sandbox);
-  return { api: sandbox.__wirecheck, elements };
+  return { api: sandbox.__wirecheck, elements, window };
 }
 
 test('telemetry maps supported component results into shared dashboard states', () => {
@@ -76,38 +90,54 @@ test('telemetry with a stale configuration ID cannot mutate dashboard state', ()
   assert.equal(api.state.connected, false);
 });
 
-test('logical topology renders safely with zero, one, and multiple components', () => {
-  const { api, elements } = dashboard();
+test('logical topology and Three.js updates handle zero, one, and multiple components', () => {
+  const { api, elements, window } = dashboard();
   const componentHost = elements.get('topology-components');
-  const svg = elements.get('topology-svg');
 
   api.state.parts = [];
   assert.doesNotThrow(() => api.renderTopology());
   assert.equal(componentHost.innerHTML, '');
-  assert.equal((svg.innerHTML.match(/class="topology-wire ok"/g) || []).length, 2);
+  assert.equal(window.WireCheck3D.updates.at(-1).parts.length, 0);
 
   api.state.parts = [{ name: 'Only', type: 'I', arg: 60, state: 'fault' }];
+  api.state.sda = 23;
   assert.doesNotThrow(() => api.renderTopology());
   assert.match(componentHost.innerHTML, /Only/);
-  assert.match(svg.innerHTML, /class="topology-wire fault"/);
+  assert.match(componentHost.innerHTML, /topology-component fault/);
+  assert.deepEqual(window.WireCheck3D.updates.at(-1).pins, { sda: 23, scl: 22 });
+  assert.equal(window.WireCheck3D.updates.at(-1).parts[0].state, 'fault');
 
   api.state.parts.push({ name: 'Second', type: 'D', arg: 4, state: 'check' });
   assert.doesNotThrow(() => api.renderTopology());
   assert.match(componentHost.innerHTML, /Second/);
-  assert.match(svg.innerHTML, /class="topology-wire check"/);
+  assert.match(componentHost.innerHTML, /topology-component check/);
+  assert.equal(window.WireCheck3D.updates.at(-1).parts.length, 2);
 });
 
-test('3D board uses the local CC0 GLB and self-hosted licensed viewer', () => {
-  const root = path.join(__dirname, '..');
+test('browser 3D view loads the CC0 GLB through locally bundled Three.js and GLTFLoader', () => {
   const html = fs.readFileSync(path.join(root, 'site', 'index.html'), 'utf8');
   const attribution = fs.readFileSync(path.join(root, 'site', 'assets', 'README.md'), 'utf8');
+  const vendorNotes = fs.readFileSync(path.join(root, 'site', 'vendor', 'README.md'), 'utf8');
+  const vendorLicense = fs.readFileSync(path.join(root, 'site', 'vendor', 'LICENSE-threejs-r128.txt'), 'utf8');
   const model = fs.readFileSync(path.join(root, 'site', 'assets', 'esp32-devkitc-v4.glb'));
   const jsonLength = model.readUInt32LE(12);
   const gltf = JSON.parse(model.subarray(20, 20 + jsonLength).toString('utf8').trim());
 
-  assert.match(html, /src="assets\/esp32-devkitc-v4\.glb"/);
-  assert.match(html, /src="vendor\/model-viewer-4\.4\.0\.min\.js"/);
-  assert.match(html, /camera-controls/);
+  assert.match(html, /src="vendor\/three-r128\.min\.js"/);
+  assert.match(html, /src="vendor\/GLTFLoader-r128\.js"/);
+  assert.match(html, /src="topology-3d\.js"/);
+  assert.match(html, /id="topology-canvas"/);
+  assert.doesNotMatch(html, /model-viewer|cdn\.(?:jsdelivr|unpkg)/i);
+  assert.match(topology3DSource, /new THREE\.GLTFLoader\(\)/);
+  assert.match(topology3DSource, /loader\.load\('assets\/esp32-devkitc-v4\.glb'/);
+  assert.match(topology3DSource, /new THREE\.WebGLRenderer/);
+  assert.match(topology3DSource, /new THREE\.PerspectiveCamera/);
+  assert.match(topology3DSource, /new THREE\.GridHelper/);
+  assert.match(topology3DSource, /new THREE\.CatmullRomCurve3/);
+  assert.match(topology3DSource, /new THREE\.TubeGeometry/);
+  assert.match(topology3DSource, /ResizeObserver/);
+  assert.match(vendorNotes, /three.*0\.128\.0/i);
+  assert.match(vendorLicense, /MIT License/);
   assert.match(html, /creativecommons\.org\/publicdomain\/zero\/1\.0/);
   assert.match(attribution, /Innerscene/);
   assert.match(attribution, /CC0 1\.0/);
@@ -118,7 +148,6 @@ test('mobile topology keeps eight component cards within the responsive stage', 
   const { api, elements } = dashboard();
   const stage = elements.get('topology-stage');
   const componentHost = elements.get('topology-components');
-  const svg = elements.get('topology-svg');
   stage.clientWidth = 356;
   stage.clientHeight = 620;
   api.state.parts = Array.from({ length: 8 }, (_, i) => ({
@@ -135,17 +164,14 @@ test('mobile topology keeps eight component cards within the responsive stage', 
   }));
   assert.equal(cards.length, 8);
   assert.ok(cards.every(({ x, y }) => x >= 0 && x + 155 <= stage.clientWidth && y >= 0 && y + 60 <= stage.clientHeight));
-  assert.equal(svg.viewBox, '0 0 356 620');
 });
 
-test('Reset view restores the model camera and full workspace scale', () => {
-  const { api, elements } = dashboard();
+test('Three.js view controls call camera zoom and reset APIs', () => {
+  const { elements, window } = dashboard();
   elements.get('topology-zoom-in').onclick();
+  elements.get('topology-zoom-out').onclick();
   elements.get('topology-reset').onclick();
-  const model = elements.get('esp32-model');
 
-  assert.equal(elements.get('topology-scene').style.transform, 'translate(0px,0px) scale(1)');
-  assert.equal(model['camera-orbit'], '35deg 72deg 90%');
-  assert.equal(model['camera-target'], 'auto auto auto');
-  assert.equal(model['field-of-view'], '30deg');
+  assert.deepEqual(window.WireCheck3D.zooms, [1, -1]);
+  assert.equal(window.WireCheck3D.resets, 1);
 });
