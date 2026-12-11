@@ -55,7 +55,7 @@ VCC is a voltage estimate. Resistor tolerance, ESP32 ADC attenuation and calibra
 
 ## Firmware
 
-1. Install Arduino IDE and the `esp32` board package by Espressif. Select **ESP32 Dev Module (classic ESP32)**.
+1. Install Arduino IDE and Espressif's `esp32` board package version **3.3.12** (Arduino-ESP32 Core 3.x). Select **ESP32 Dev Module (classic ESP32)**.
 2. Open `firmware/wirecheck_i2c/wirecheck_i2c.ino`.
 3. USB serial works without Wi-Fi credentials. Upload the firmware once for serial mode.
 4. For Wi-Fi, copy `firmware/wirecheck_i2c/wirecheck_secrets.h.example` to `wirecheck_secrets.h`. Set the hotspot name, password, and a long random `WIRECHECK_AUTH_TOKEN`.
@@ -76,7 +76,7 @@ To build the classic ESP32 Dev Module firmware with the pinned PlatformIO toolch
 .venv/bin/pio run -e esp32dev
 ```
 
-The project pins `espressif32@6.9.0`, which supplies Arduino-ESP32 2.0.17 for this target. CI runs the same build after tests pass. Compilation does not validate electrical behavior. No physical ESP32 bench test has been performed.
+The project pins `espressif32@8.0.0`, which supplies Arduino-ESP32 Core 3.3.12 for this target. CI runs the same build after tests pass. Compilation does not validate electrical behavior. No physical ESP32 bench test has been performed.
 
 ## Use real hardware from the browser dashboard
 
