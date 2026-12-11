@@ -246,12 +246,11 @@ void probeBuzzer(int index) {
   delay(650);
   const int tones[] = {660, 1250, 2400};
   for (int frequency : tones) {
-    ledcSetup(0, frequency, 8);
-    ledcAttachPin(pin, 0);
-    ledcWriteTone(0, frequency);
+    if (!ledcAttach(pin, frequency, 8)) continue;
+    ledcWriteTone(pin, frequency);
     delay(450);
-    ledcWriteTone(0, 0);
-    ledcDetachPin(pin);
+    ledcWriteTone(pin, 0);
+    ledcDetach(pin);
   }
   digitalWrite(pin, LOW);
   pinMode(pin, INPUT);
