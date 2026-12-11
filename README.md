@@ -121,3 +121,69 @@ To validate the component JavaScript, extract the inline script from `buzzer_aud
 After generating ESP32 or electronics code, an AI can produce a `wirecheck.project.json` artifact using the bundled `wirecheck-diagram-import` skill. In the sidebar, open **Import AI-generated wiring** and upload the JSON file, or a Markdown/text file containing one fenced JSON artifact. WireCheck validates the board pins, component types, GPIO conflicts, names, and I²C addresses before replacing the current project.
 
 A valid import feeds the existing Live wiring cards, 2D wiring overview, 3D wiring view, pre-deployment GPIO-pair exclusions, pinout exports, and reports. The artifact is a logical wiring map; it does not contain source code, credentials, raw microphone data, resistance measurements, or claims that I²C proves VCC/GND continuity.
+
+### Skill and artifact files
+
+The repository includes the skill source in `skills/wirecheck-diagram-import/`:
+
+- `SKILL.md` — instructions for an AI that generates the artifact after it generates code.
+- `references/schema.json` — the strict `wirecheck.project` version 1 schema.
+- `scripts/validate_wirecheck.py` — dependency-free artifact validator.
+- `templates/wirecheck.project.json` — minimal working example.
+
+Convenience copies are available as `wirecheck-diagram-import.skill`, `wirecheck-diagram-import.md`, `wirecheck-diagram-import.txt`, and `wirecheck-diagram-import.json`. `wirecheck.project.example.json` is ready to upload directly. The `.skill` archive is the format to upload as an AI skill; the Markdown, text, and JSON files are equivalent reference/ prompt forms.
+
+The canonical artifact has this shape:
+
+```json
+{
+  "format": "wirecheck.project",
+  "version": 1,
+  "board": {"sda": 21, "scl": 22},
+  "components": [
+    {"name": "OLED", "kind": "i2c", "address": "0x3c"},
+    {"name": "Buzzer", "kind": "buzzer", "gpio": 25}
+  ]
+}
+```
+
+The AI should generate the code first, then emit exactly one artifact with the supported kinds `i2c`, `dht`, `sensor`, `button`, `buzzer`, or `led_or_relay`. Use `address` for I²C devices and `gpio` for other components. WireCheck rejects unsupported pins, duplicate names or addresses, GPIO conflicts, malformed JSON, and unsupported schema versions rather than guessing.
+
+Validate an artifact before uploading it:
+
+```bash
+python3 skills/wirecheck-diagram-import/scripts/validate_wirecheck.py wirecheck.project.example.json
+```
+
+The full project checks are:
+
+```bash
+.venv/bin/python -m unittest discover tests -v
+.venv/bin/python -m py_compile app.py station.py rules.py audio_detection.py buzzer_audio.py wirecheck_import.py tests/test_all.py
+```
+
+### Installation
+
+#### Install and run WireCheck
+
+From the project directory, create or activate the ignored virtual environment and install the dependencies:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/streamlit run app.py
+```
+
+Open the local Streamlit URL. The **Import AI-generated wiring** panel is in the sidebar. Upload `wirecheck.project.example.json` first if you want to verify the import flow, or upload an artifact generated for your own project. The import replaces the current dashboard project only after schema and pin validation succeeds.
+
+#### Install the AI skill
+
+1. Download `wirecheck-diagram-import.skill`.
+2. In the AI coding assistant, open its skills/plugins/custom-skills area and choose **Upload skill**, **Add skill**, or the equivalent import action.
+3. Select the `.skill` archive. Do not rename files inside the archive or upload the `.json` project artifact as the skill.
+4. In a coding chat, ask the AI to generate the code first and then invoke **WireCheck Diagram Import** to produce `wirecheck.project.json`.
+5. Download the generated artifact and upload it into WireCheck under **Import AI-generated wiring**.
+
+If the AI platform does not accept `.skill` archives, upload `wirecheck-diagram-import.md` or paste the contents of `wirecheck-diagram-import.txt` as a reusable instruction. `wirecheck-diagram-import.json` is a machine-readable manifest; it is not the project artifact to upload into the dashboard.
+
+The skill does not install firmware or grant hardware access. Upload the ESP32 firmware separately through Arduino IDE after installing the Espressif ESP32 board package, and keep Wi-Fi secrets local.
