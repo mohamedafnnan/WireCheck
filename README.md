@@ -2,7 +2,7 @@
 
 WireCheck is a small ESP32 and Python system for checking electronics wiring. It can use real readings from an ESP32 or safe simulated readings on a laptop. The dashboard shows the state of every component and gives a likely reason when a connection needs attention.
 
-Visit the public [WireCheck project site](https://mohamedafnnan.github.io/WireCheck/) for a quick overview, safety boundaries, beginner guidance, and project resources. The site is a static companion to the local Streamlit dashboard; it does not connect to hardware or receive private data.
+Open the public [WireCheck browser dashboard](https://mohamedafnnan.github.io/WireCheck/) to use the same five-tab workflow in Simulator mode: Live wiring, 3D wiring, Pre-deployment test, History and report, and Firmware code. The browser dashboard does not connect to USB or Wi-Fi hardware; use the local Streamlit dashboard for real ESP32 transport.
 
 ## Run the dashboard
 

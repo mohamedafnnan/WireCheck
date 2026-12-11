@@ -3,86 +3,39 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="WireCheck is a safe, low-voltage ESP32 and Python toolkit for learning about electronics wiring diagnostics.">
-  <meta name="theme-color" content="#09111f">
-  <title>WireCheck · wiring diagnostics with clear limits</title>
+  <meta name="description" content="WireCheck browser dashboard simulator for safe, low-voltage wiring diagnostics.">
+  <title>WireCheck dashboard</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="site-header">
-    <a class="brand" href="#top" aria-label="WireCheck home"><span class="brand-mark" aria-hidden="true">W</span><span>WireCheck</span></a>
-    <nav aria-label="Primary navigation">
-      <a href="#how-it-works">How it works</a>
-      <a href="#get-started">Get started</a>
-      <a href="#safety">Safety</a>
-      <a class="nav-button" href="https://github.com/mohamedafnnan/WireCheck">View on GitHub</a>
-    </nav>
-  </header>
-
-  <main id="top">
-    <section class="hero shell">
-      <div class="hero-copy">
-        <p class="eyebrow">OPEN-SOURCE ESP32 + PYTHON TOOLKIT</p>
-        <h1>Find the connection that needs attention.</h1>
-        <p class="lede">WireCheck turns low-voltage wiring checks into understandable evidence. Use the simulator to learn, or connect a classic ESP32 for controlled readings.</p>
-        <div class="actions">
-          <a class="button primary" href="https://github.com/mohamedafnnan/WireCheck#easiest-setup-for-beginners">Start with the beginner guide</a>
-          <a class="button secondary" href="https://github.com/mohamedafnnan/WireCheck">Explore the source</a>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">W</span><span>WireCheck</span></div>
+      <div class="transport"><span class="transport-dot"></span><span>Simulator</span><span class="transport-note">browser demo · no hardware connection</span></div>
+      <a class="github-link" href="https://github.com/mohamedafnnan/WireCheck" target="_blank" rel="noreferrer">GitHub ↗</a>
+    </header>
+    <div class="workspace">
+      <aside class="sidebar">
+        <div class="sidebar-scroll">
+          <section><h2>Board</h2><label for="transport">Connection</label><select id="transport"><option>Simulator</option><option disabled>USB serial (local dashboard)</option><option disabled>Wi-Fi (local dashboard)</option></select><p class="sidebar-note">The public browser version is simulator-only. USB and authenticated Wi-Fi stay in the Python dashboard.</p></section>
+          <section><div class="section-title"><h2>Components</h2><span id="component-count">2 / 8</span></div><div id="component-list"></div><details id="add-details"><summary>Add a component</summary><div class="form-stack"><label>Type<select id="component-type"><option value="I">I2C device</option><option value="D">DHT11 / DHT22</option><option value="S">Signal sensor</option><option value="B">Button or switch</option><option value="Z">Buzzer</option><option value="O">LED or relay</option></select></label><label>Name<input id="component-name" value="New component"></label><label id="component-arg-label">Address (hex)<input id="component-arg" value="0x76"></label><button id="add-component" class="primary full">Add component</button></div></details></section>
+          <section><h2>I²C bus pins</h2><div class="two-col"><label>SDA<select id="sda"><option>21</option><option>4</option><option>5</option><option>13</option><option>14</option></select></label><label>SCL<select id="scl"><option>22</option><option>23</option><option>18</option><option>19</option><option>25</option></select></label></div></section>
+          <section><details><summary>Export pinout</summary><div class="button-stack"><button data-download="pinout-md">Download pinout (.md)</button><button data-download="pinout-json">Download pinout (.json)</button><button data-download="pinout-csv">Download pinout (.csv)</button></div></details></section>
+          <section><details><summary>Import AI-generated wiring</summary><p class="sidebar-note">Upload a WireCheck JSON artifact or one fenced JSON artifact in Markdown. The browser validates the basic project shape before replacing the simulator project.</p><input id="import-file" type="file" accept=".json,.md,.txt"><button id="import-button" class="full">Import into dashboard</button><button data-download="artifact" class="full">Download current AI artifact (.json)</button></details></section>
+          <div class="safety-mini"><strong>Safety boundary</strong><p>Only disconnected, unpowered, current-limited low-voltage wiring. Never use WireCheck on mains, energized equipment, unknown circuits, or a harness connected to another power source.</p></div>
         </div>
-        <p class="microcopy">The public site is informational. Hardware control and private data stay in the local Streamlit dashboard.</p>
-      </div>
-      <div class="hero-card" aria-label="WireCheck status overview">
-        <div class="card-top"><span class="status-dot"></span><span>Diagnostic evidence</span><span class="card-label">LOCAL</span></div>
-        <div class="signal-row"><span class="signal-line good"></span><div><strong>I²C bus</strong><small>device response observed</small></div><b class="good-text">OK</b></div>
-        <div class="signal-row"><span class="signal-line check"></span><div><strong>Buzzer</strong><small>manual confirmation recommended</small></div><b class="check-text">CHECK</b></div>
-        <div class="signal-row"><span class="signal-line unknown"></span><div><strong>Power rail</strong><small>not proven by bus response</small></div><b class="unknown-text">UNKNOWN</b></div>
-        <div class="card-foot">Evidence is not a safety certification.</div>
-      </div>
-    </section>
-
-    <section class="trust-strip" aria-label="Project properties">
-      <div class="shell trust-grid"><span><b>Simulator first</b> Learn without hardware</span><span><b>Authenticated Wi-Fi</b> HMAC + monotonic nonce</span><span><b>Privacy by design</b> Microphone analysis stays local</span></div>
-    </section>
-
-    <section id="how-it-works" class="section shell">
-      <div class="section-heading"><p class="eyebrow">A CLEARER DEBUGGING LOOP</p><h2>From wiring plan to useful evidence.</h2><p>WireCheck keeps the project map, the readings, and the diagnosis connected. It avoids pretending that one successful signal proves every wire is correct.</p></div>
-      <div class="feature-grid">
-        <article class="feature-card"><span class="number">01</span><h3>Describe the project</h3><p>Add components in the dashboard or import one validated <code>wirecheck.project</code> artifact generated by an AI coding tool.</p></article>
-        <article class="feature-card"><span class="number">02</span><h3>Choose the evidence source</h3><p>Try the simulator, use USB serial, or use authenticated Wi-Fi with a classic ESP32 DevKit.</p></article>
-        <article class="feature-card"><span class="number">03</span><h3>Read conservative results</h3><p>See OK, fault, check, or unknown states in the live cards, logical 2D/3D views, and reports.</p></article>
-      </div>
-    </section>
-
-    <section id="get-started" class="section section-dark">
-      <div class="shell split">
-        <div class="section-heading"><p class="eyebrow">YOUR FIRST SESSION</p><h2>Start safely in the simulator.</h2><p>No ESP32 is required for the first session. The simulator lets you explore the dashboard and its fault explanations without claiming to test a real wire.</p><a class="text-link" href="https://github.com/mohamedafnnan/WireCheck#easiest-setup-for-beginners">Read the full setup steps <span aria-hidden="true">→</span></a></div>
-        <ol class="steps">
-          <li><span>1</span><div><strong>Download the repository</strong><p>Use the green Code button on GitHub, then extract the ZIP.</p></div></li>
-          <li><span>2</span><div><strong>Create a private Python workspace</strong><p>Make a virtual environment and install the requirements from a terminal.</p></div></li>
-          <li><span>3</span><div><strong>Open the local dashboard</strong><p>Start Streamlit, open the localhost link, and select <b>Simulator</b>.</p></div></li>
-        </ol>
-      </div>
-    </section>
-
-    <section id="safety" class="section shell safety-section">
-      <div class="safety-callout"><span class="warning-icon" aria-hidden="true">!</span><div><p class="eyebrow">NON-NEGOTIABLE BOUNDARY</p><h2>Only disconnected, unpowered, low-voltage wiring.</h2><p>Never connect WireCheck to mains, energized equipment, unknown circuits, or a harness connected to another power source. Use current-limited 3.3 V signals and adult or qualified supervision where appropriate.</p></div></div>
-      <div class="limits-grid"><div><h3>What it can do</h3><p>Show evidence from supported ESP32 pins, I²C responses, controlled GPIO checks, buzzer observations, and a small weak-pull GPIO-pair screening test.</p></div><div><h3>What it cannot do</h3><p>It is not a resistance meter, Kelvin continuity tester, insulation-resistance tester, dielectric-withstand tester, certified safety instrument, or full harness tester.</p></div><div><h3>What stays private</h3><p>Credentials, Wi-Fi tokens, databases, runtime reports, and raw microphone samples are never part of the public site or repository.</p></div></div>
-    </section>
-
-    <section class="section resources-section">
-      <div class="shell"><div class="section-heading"><p class="eyebrow">PROJECT RESOURCES</p><h2>Everything you need, with the limits visible.</h2></div>
-        <div class="resource-grid">
-          <a class="resource" href="https://github.com/mohamedafnnan/WireCheck/blob/main/firmware/wirecheck_i2c/wirecheck_i2c.ino"><span class="resource-icon">&lt;/&gt;</span><span><strong>ESP32 firmware</strong><small>Tracked Arduino source · no secrets</small></span><span class="arrow">↗</span></a>
-          <a class="resource" href="https://github.com/mohamedafnnan/WireCheck/blob/main/wirecheck.project.example.json"><span class="resource-icon">{ }</span><span><strong>Example project artifact</strong><small>Validated wirecheck.project v1</small></span><span class="arrow">↗</span></a>
-          <a class="resource" href="https://github.com/mohamedafnnan/WireCheck/tree/main/skills/wirecheck-diagram-import"><span class="resource-icon">AI</span><span><strong>AI import skill</strong><small>Code first, artifact second</small></span><span class="arrow">↗</span></a>
-          <a class="resource" href="https://github.com/mohamedafnnan/WireCheck/blob/main/docs/multichannel-continuity-review.md"><span class="resource-icon">50+</span><span><strong>Continuity review</strong><small>Roadmap, not implemented hardware</small></span><span class="arrow">↗</span></a>
-        </div>
-      </div>
-    </section>
-
-    <section class="section shell closing"><p class="eyebrow">BUILT TO BE UNDERSTOOD</p><h2>Good diagnostics explain uncertainty.</h2><p>WireCheck is a learning-friendly project for making the next wiring decision clearer—not for replacing certified equipment or careful electrical practice.</p><a class="button primary" href="https://github.com/mohamedafnnan/WireCheck">Open WireCheck on GitHub</a></section>
-  </main>
-
-  <footer class="footer"><div class="shell footer-inner"><span>© WireCheck · open-source electronics diagnostics</span><span><a href="https://github.com/mohamedafnnan/WireCheck">Source</a> · <a href="https://github.com/mohamedafnnan/WireCheck/issues">Issues</a></span></div></footer>
+      </aside>
+      <main class="main-content">
+        <div class="page-heading"><div><h1>WireCheck</h1><p>Add your components and see which connection is not working.</p></div><span class="sim-badge">SIMULATION: readings do not come from real hardware</span></div>
+        <div class="tabs" role="tablist"><button class="tab active" data-tab="live" role="tab">Live wiring</button><button class="tab" data-tab="topology" role="tab">3D wiring</button><button class="tab" data-tab="test" role="tab">Pre-deployment test</button><button class="tab" data-tab="history" role="tab">History and report</button><button class="tab" data-tab="firmware" role="tab">Firmware code</button></div>
+        <section id="live" class="panel active" role="tabpanel"><div class="metrics" id="metrics"></div><div class="overview-card"><div class="card-heading"><div><h2>2D wiring overview</h2><p>Logical wiring map driven by the same simulator state as the diagnostic cards.</p></div><span class="legend"><i class="ok"></i> working <i class="fault"></i> fault <i class="check"></i> check <i class="unknown"></i> unknown</span></div><div id="wiring-map" class="wiring-map"></div></div><div id="diagnostic-cards" class="diagnostic-cards"></div></section>
+        <section id="topology" class="panel" role="tabpanel"><div class="panel-intro"><h2>Live schematic</h2><p>This is a logical wiring map, not a camera view. Simulator faults update the matching connection colour. Green = working · red = fault · amber = check this connection · grey = no board data.</p></div><div class="topology-stage" id="topology-stage"><div class="board-node">ESP32<br><small>classic DevKit</small></div><div class="rail rail-vcc">VCC</div><div class="rail rail-gnd">GND</div><div class="rail rail-sda">SDA</div><div class="rail rail-scl">SCL</div><div id="topology-components"></div></div></section>
+        <section id="test" class="panel" role="tabpanel"><div class="panel-intro"><h2>Pre-deployment test</h2><p>Watches self-checking components for 10 seconds. Check buzzers, LEDs and buttons on the Live tab first, or the result is INCOMPLETE.</p></div><div class="test-block"><h3>GPIO-pair weak-pull screening</h3><p class="muted">Both pins must be unused and disconnected from external loads. This is a weak-pull screening test, not a resistance measurement, Kelvin continuity test, or general-purpose short locator.</p><div class="two-col wide"><label>First free GPIO<select id="pair-a"></select></label><label>Second free GPIO<select id="pair-b"></select></label></div><button id="pair-test" class="primary">Test GPIO pair</button><div id="pair-result"></div></div><div class="test-block"><h3>Component endurance test</h3><p class="muted">Run the simulator's 10-second check for components that can be switched or pressed.</p><button id="endurance-test" class="primary">Run 10-second test</button><div id="endurance-result"></div></div></section>
+        <section id="history" class="panel" role="tabpanel"><div class="panel-intro"><h2>History and report</h2><p>Simulator events are kept in this browser tab only. They are not uploaded or saved to the repository.</p></div><div id="history-table"></div><div class="report-actions"><button data-download="report">JSON report</button><button data-download="events-csv">CSV of events</button><button id="clear-history" class="danger">Clear history</button></div></section>
+        <section id="firmware" class="panel" role="tabpanel"><div class="panel-intro"><h2>Firmware code</h2><p>This is the ESP32 firmware stored in the project. Copy it into Arduino IDE or download the tracked <code>.ino</code> file. Wi-Fi credentials stay local and are never shown here.</p></div><div class="firmware-actions"><button id="download-firmware" class="primary">Download firmware (.ino)</button><a class="button-link" href="https://github.com/mohamedafnnan/WireCheck/blob/main/firmware/wirecheck_i2c/wirecheck_i2c.ino" target="_blank" rel="noreferrer">Open tracked source on GitHub ↗</a></div><pre id="firmware-code" class="code-block">Loading tracked firmware source…</pre></section>
+      </main>
+    </div>
+  </div>
+  <script src="app.js"></script>
 </body>
 </html>
