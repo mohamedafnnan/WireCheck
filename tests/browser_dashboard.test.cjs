@@ -41,6 +41,13 @@ function dashboard(localStorage = undefined) {
     mount() { this.mounts += 1; },
   };
   const window = { WireCheck3D: wirecheck3D, addEventListener() {} };
+  const sockets = [];
+  class MockWebSocket {
+    static OPEN = 1;
+    constructor(url) { this.url = url; this.readyState = MockWebSocket.OPEN; this.sent = []; sockets.push(this); }
+    send(message) { this.sent.push(message); }
+    close() { this.readyState = 3; this.closed = true; this.onclose?.({ type: 'close' }); }
+  }
   const sandbox = {
     document,
     window,
@@ -48,7 +55,7 @@ function dashboard(localStorage = undefined) {
     structuredClone,
     TextEncoder,
     TextDecoder,
-    WebSocket: { OPEN: 1 },
+    WebSocket: MockWebSocket,
     fetch: async () => ({ text: async () => '' }),
     setTimeout,
     clearTimeout,
@@ -59,7 +66,7 @@ function dashboard(localStorage = undefined) {
     alert() {},
   };
   vm.runInNewContext(appSource, sandbox);
-  return { api: sandbox.__wirecheck, elements, element: id => document.getElementById(id), window };
+  return { api: sandbox.__wirecheck, elements, element: id => document.getElementById(id), window, sockets };
 }
 
 test('telemetry maps supported component results into shared dashboard states', () => {
@@ -189,6 +196,73 @@ test('logical topology and Three.js updates handle zero, one, and multiple compo
   assert.match(componentHost.innerHTML, /topology-component check/);
   assert.equal(window.WireCheck3D.updates.at(-1).parts.length, 2);
   assert.equal(window.WireCheck3D.updates.at(-1).parts[1].connections.length, 4);
+});
+
+test('bridge disconnect clears hardware evidence and rerenders map, diagnostics, and 3D status', async () => {
+  const { api, elements, element, window, sockets } = dashboard();
+  api.state.parts = [
+    { name: 'OLED', type: 'I', arg: 60, state: 'unknown' },
+    { name: 'DHT', type: 'D', arg: 4, state: 'unknown' },
+  ];
+  api.state.vcc_sense = 32;
+  api.state.gnd_sense = 33;
+  api.state.pairPending = true;
+  api.state.transport = 'bridge';
+  element('wifi-ip').value = '192.0.2.8';
+  element('connect-transport').onclick();
+  const socket = sockets[0];
+  socket.onopen();
+  socket.onmessage({ data: JSON.stringify({ type: 'ready', session: 'abcdefghijklmnop' }) });
+  socket.onmessage({ data: JSON.stringify({ type: 'connected', host: '192.0.2.8' }) });
+  socket.onmessage({ data: JSON.stringify({ type: 'line', line: JSON.stringify({
+    cfg: api.command().id,
+    r: [1, 1],
+    found: [60],
+    reversed: [],
+    rail: { vcc_mv: 3300, vcc_state: 'ok', gnd_mv: 0, gnd_state: 'ok' },
+    gpio_pair: { a: 26, b: 27, result: 'separate', agreement: 100 },
+  }) }) });
+
+  assert.deepEqual(Array.from(api.state.parts, part => part.state), ['ok', 'ok']);
+  assert.match(element('wiring-map').innerHTML, /wire-line ok/);
+  assert.match(element('diagnostic-cards').innerHTML, /state-pill ok/);
+  assert.equal(api.state.rail.vcc_state, 'ok');
+  assert.ok(api.state.pair);
+
+  socket.onclose();
+  socket.onmessage({ data: JSON.stringify({ type: 'line', line: JSON.stringify({
+    cfg: api.command().id, r: [0, 0], found: [], reversed: [],
+  }) }) });
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  assert.equal(api.state.connected, false);
+  assert.deepEqual(Array.from(api.state.parts, part => part.state), ['unknown', 'unknown']);
+  assert.match(element('wiring-map').innerHTML, /wire-line unknown/);
+  assert.doesNotMatch(element('wiring-map').innerHTML, /wire-line ok/);
+  assert.match(element('diagnostic-cards').innerHTML, /state-pill unknown/);
+  assert.match(element('metrics').innerHTML, /VCC unknown · Ground path unknown/);
+  assert.equal(api.state.rail, null);
+  assert.equal(api.state.pair, null);
+  assert.equal(api.state.pairPending, false);
+  assert.ok(window.WireCheck3D.updates.at(-1).parts.every(part => part.state === 'unknown'));
+  assert.match(elements.get('topology-components').innerHTML, /topology-component unknown/);
+  assert.equal(element('transport-note').textContent, 'Wi-Fi bridge disconnected.');
+});
+
+test('disconnect without a hardware session preserves simulator and manual statuses', async () => {
+  const { api, element, window } = dashboard();
+  api.state.transport = 'sim';
+  api.state.parts = [{ name: 'Manual result', type: 'O', arg: 26, state: 'fault' }];
+  api.state.rail = { vcc_mv: -1, vcc_state: 'unknown', gnd_mv: -1, gnd_state: 'unknown' };
+  api.state.pair = { a: 27, b: 32, result: 'separate', agreement: 100 };
+  api.render();
+  await api.disconnectTransport(false);
+
+  assert.equal(api.state.parts[0].state, 'fault');
+  assert.match(element('wiring-map').innerHTML, /wire-line fault/);
+  assert.match(element('diagnostic-cards').innerHTML, /state-pill fault/);
+  assert.equal(api.state.pair.result, 'separate');
+  assert.equal(window.WireCheck3D.updates.at(-1).parts[0].state, 'fault');
 });
 
 test('browser 3D view loads the CC0 GLB through locally bundled Three.js and GLTFLoader', () => {
@@ -363,7 +437,7 @@ test('browser project importer rejects extra fields and malformed or multiple JS
 });
 
 test('dashboard offers buzzer stimulus only and tears down after asynchronous serial-write failure', async () => {
-  const { api, elements } = dashboard();
+  const { api, elements, window } = dashboard();
   api.state.parts.push({ name: 'Relay', type: 'O', arg: 26, state: 'check' });
   api.render();
   const cards = elements.get('diagnostic-cards').innerHTML;
@@ -380,6 +454,10 @@ test('dashboard offers buzzer stimulus only and tears down after asynchronous se
   assert.equal(api.state.connected, false);
   assert.equal(api.state.serialPort, null);
   assert.equal(closed, 1);
+  assert.ok(api.state.parts.every(part => part.state === 'unknown'));
+  assert.match(elements.get('wiring-map').innerHTML, /wire-line unknown/);
+  assert.match(elements.get('diagnostic-cards').innerHTML, /state-pill unknown/);
+  assert.ok(window.WireCheck3D.updates.at(-1).parts.every(part => part.state === 'unknown'));
 });
 
 test('browser project validation blocks case-insensitive duplicates and pin conflicts', () => {

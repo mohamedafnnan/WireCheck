@@ -90,12 +90,94 @@ function validateProject(board,parts){
 }
 function boardConfig(){return {board:state.board,sda:state.sda,scl:state.scl,vcc_sense:state.vcc_sense,gnd_sense:state.gnd_sense}}
 function configuredPins(){return new Set([state.sda,state.scl,state.vcc_sense,state.gnd_sense,...state.parts.filter(p=>p.type!=='I').map(p=>p.arg)].filter(Number.isInteger))}
-function sendHardware(payload){if(!state.connected)return false;if(state.transport==='serial'&&state.serialWriter){try{const pending=state.serialWriter.write(new TextEncoder().encode(payload));if(pending&&typeof pending.catch==='function')pending.catch(async e=>{state.connected=false;await disconnectTransport(false);setTransportNote(`USB command failed: ${e.message}`)});return true}catch(e){void disconnectTransport(false);setTransportNote(`USB command failed: ${e.message}`);return false}}if(state.transport==='bridge'&&state.bridge?.readyState===WebSocket.OPEN&&state.bridgeSession){state.bridge.send(JSON.stringify({type:'command',payload:payload.trimEnd(),session:state.bridgeSession}));return true}return false}
- function applyTelemetry(sample){if(!sample||sample.cfg!==command().id||!Array.isArray(sample.r)||sample.r.length!==state.parts.length)return;state.connected=true;state.rail=sample.rail&&typeof sample.rail==='object'?sample.rail:{vcc_mv:-1,vcc_state:'unknown',gnd_mv:-1,gnd_state:'unknown'};state.parts.forEach((p,i)=>{const previous=p.state;let next=previous;if(p.type==='I')next=sample.reversed?.includes(p.arg)?'fault':sample.found?.includes(p.arg)?'ok':'check';else if(p.type==='D')next=sample.r[i]===1?'ok':'fault';else if(p.type==='S')next=sample.r[i]>=0?'ok':'check';else if(p.type==='B')next=sample.r[i]?'check':'unknown';p.state=next;if(next!==previous&&next!=='unknown'){const event=next==='ok'?'Connection succeeded':next==='fault'?'Connection failed':'Connection needs checking';logEvent(event,p)}});if(sample.gpio_pair&&state.pairPending){state.pair=sample.gpio_pair;state.pairPending=false;const box=$('pair-result');box.className=`result ${sample.gpio_pair.result==='separate'?'success':'warning'}`;box.textContent=sample.gpio_pair.result==='separate'?`No short detected: GPIO${sample.gpio_pair.a} and GPIO${sample.gpio_pair.b} (${sample.gpio_pair.agreement}% agreement). This is weak-pull screening only.`:`Likely connected/shorted or inconclusive: GPIO${sample.gpio_pair.a} and GPIO${sample.gpio_pair.b} (${sample.gpio_pair.agreement}% agreement).`;}renderLive();renderTopology()}
+function sendHardware(payload){
+  if(!state.connected)return false;
+  if(state.transport==='serial'&&state.serialWriter){
+    try{
+      const pending=state.serialWriter.write(new TextEncoder().encode(payload));
+      if(pending&&typeof pending.catch==='function')pending.catch(async error=>{await disconnectTransport(false);setTransportNote(`USB command failed: ${error.message}`)});
+      return true;
+    }catch(error){void disconnectTransport(false).then(()=>setTransportNote(`USB command failed: ${error.message}`));return false}
+  }
+  if(state.transport==='bridge'&&state.bridge?.readyState===WebSocket.OPEN&&state.bridgeSession){
+    state.bridge.send(JSON.stringify({type:'command',payload:payload.trimEnd(),session:state.bridgeSession}));
+    return true;
+  }
+  return false;
+}
+function applyTelemetry(sample){if(!sample||sample.cfg!==command().id||!Array.isArray(sample.r)||sample.r.length!==state.parts.length)return;state.connected=true;state.rail=sample.rail&&typeof sample.rail==='object'?sample.rail:{vcc_mv:-1,vcc_state:'unknown',gnd_mv:-1,gnd_state:'unknown'};state.parts.forEach((p,i)=>{const previous=p.state;let next=previous;if(p.type==='I')next=sample.reversed?.includes(p.arg)?'fault':sample.found?.includes(p.arg)?'ok':'check';else if(p.type==='D')next=sample.r[i]===1?'ok':'fault';else if(p.type==='S')next=sample.r[i]>=0?'ok':'check';else if(p.type==='B')next=sample.r[i]?'check':'unknown';p.state=next;if(next!==previous&&next!=='unknown'){const event=next==='ok'?'Connection succeeded':next==='fault'?'Connection failed':'Connection needs checking';logEvent(event,p)}});if(sample.gpio_pair&&state.pairPending){state.pair=sample.gpio_pair;state.pairPending=false;const box=$('pair-result');box.className=`result ${sample.gpio_pair.result==='separate'?'success':'warning'}`;box.textContent=sample.gpio_pair.result==='separate'?`No short detected: GPIO${sample.gpio_pair.a} and GPIO${sample.gpio_pair.b} (${sample.gpio_pair.agreement}% agreement). This is weak-pull screening only.`:`Likely connected/shorted or inconclusive: GPIO${sample.gpio_pair.a} and GPIO${sample.gpio_pair.b} (${sample.gpio_pair.agreement}% agreement).`;}renderLive();renderTopology()}
 function handleHardwareLine(line){try{const sample=JSON.parse(line);applyTelemetry(sample)}catch{}}
-async function serialReadLoop(){let buffer='';const port=state.serialPort;try{while(port?.readable&&state.serialPort===port){const reader=port.readable.getReader();state.serialReader=reader;try{while(true){const {value,done}=await reader.read();if(done)break;buffer+=new TextDecoder().decode(value);if(buffer.length>65536)buffer=buffer.slice(-65536);const lines=buffer.split(/\r?\n/);buffer=lines.pop();lines.filter(Boolean).forEach(handleHardwareLine)}}finally{if(state.serialReader===reader)state.serialReader=null;try{reader.releaseLock()}catch{}}}}catch(e){if(state.serialPort===port){state.connected=false;setTransportNote(`USB disconnected: ${e.message}`);await disconnectTransport(false)}}}
+async function serialReadLoop(){
+  let buffer='';
+  const port=state.serialPort;
+  try{
+    while(port?.readable&&state.serialPort===port){
+      const reader=port.readable.getReader();
+      state.serialReader=reader;
+      try{
+        while(true){
+          const {value,done}=await reader.read();
+          if(done||state.serialPort!==port)break;
+          buffer+=new TextDecoder().decode(value);
+          if(buffer.length>65536)buffer=buffer.slice(-65536);
+          const lines=buffer.split(/\r?\n/);
+          buffer=lines.pop();
+          lines.filter(Boolean).forEach(handleHardwareLine);
+        }
+      }finally{
+        if(state.serialReader===reader)state.serialReader=null;
+        try{reader.releaseLock()}catch{}
+      }
+    }
+  }catch(error){
+    if(state.serialPort===port){await disconnectTransport(false);setTransportNote(`USB disconnected: ${error.message}`)}
+  }
+}
 async function connectSerial(){if(!('serial' in navigator)){setTransportNote('Web Serial needs a supported Chromium desktop browser over HTTPS.');return}try{const port=await navigator.serial.requestPort();await port.open({baudRate:115200});state.serialPort=port;state.serialWriter=port.writable.getWriter();$('disconnect-transport').hidden=false;$('connect-transport').hidden=true;state.transport='serial';state.connected=true;setTransportNote('USB connected. Commands stay in this browser.');serialReadLoop();setTimeout(syncHardware,100)}catch(e){await disconnectTransport(false);setTransportNote(`USB connection not opened: ${e.message}`)}}
-function connectBridge(){const ip=$('wifi-ip').value.trim();if(!ip){setTransportNote('Enter the ESP32 IP address first.');return}const socket=new WebSocket('ws://127.0.0.1:8765');state.bridge=socket;state.connected=false;state.bridgeConnectedPending=false;socket.onopen=()=>setTransportNote('Waiting for local bridge session…');socket.onmessage=e=>{try{const m=JSON.parse(e.data);if(m.type==='ready'){if(typeof m.session!=='string'||m.session.length<16)throw Error('Bridge did not provide a valid session token.');state.bridgeSession=m.session;state.bridgeConnectedPending=true;socket.send(JSON.stringify({type:'connect',ip,session:state.bridgeSession}));setTransportNote('Authenticating selected ESP32 with the local bridge…');return}if(m.type==='connected'&&state.bridgeConnectedPending&&m.host===ip){state.connected=true;state.bridgeConnectedPending=false;$('disconnect-transport').hidden=false;$('connect-transport').hidden=true;setTransportNote('Wi-Fi bridge connected. UDP commands remain HMAC-authenticated.');syncHardware();return}if(m.type==='line')handleHardwareLine(m.line);if(m.type==='error'){state.connected=false;state.bridgeConnectedPending=false;setTransportNote(m.message)}}catch(err){state.connected=false;setTransportNote(`Invalid bridge response: ${err.message}`)}};socket.onerror=()=>{state.connected=false;setTransportNote('Wi-Fi bridge unavailable. Start the local bridge with its secret configured.')};socket.onclose=()=>{state.connected=false;state.bridgeSession=null;state.bridgeConnectedPending=false;setTransportNote('Wi-Fi bridge disconnected.')}}
+function connectBridge(){
+  const ip=$('wifi-ip').value.trim();
+  if(!ip){setTransportNote('Enter the ESP32 IP address first.');return}
+  const socket=new WebSocket('ws://127.0.0.1:8765');
+  state.bridge=socket;
+  state.connected=false;
+  state.bridgeConnectedPending=false;
+  socket.onopen=()=>{if(state.bridge===socket)setTransportNote('Waiting for local bridge session…')};
+  socket.onmessage=event=>{
+    if(state.bridge!==socket)return;
+    try{
+      const message=JSON.parse(event.data);
+      if(message.type==='ready'){
+        if(typeof message.session!=='string'||message.session.length<16)throw Error('Bridge did not provide a valid session token.');
+        state.bridgeSession=message.session;
+        state.bridgeConnectedPending=true;
+        socket.send(JSON.stringify({type:'connect',ip,session:state.bridgeSession}));
+        setTransportNote('Authenticating selected ESP32 with the local bridge…');
+        return;
+      }
+      if(message.type==='connected'&&state.bridgeConnectedPending&&message.host===ip){
+        state.connected=true;
+        state.bridgeConnectedPending=false;
+        $('disconnect-transport').hidden=false;
+        $('connect-transport').hidden=true;
+        setTransportNote('Wi-Fi bridge connected. UDP commands remain HMAC-authenticated.');
+        syncHardware();
+        return;
+      }
+      if(message.type==='line'){handleHardwareLine(message.line);return}
+      if(message.type==='error')void disconnectTransport(false).then(()=>setTransportNote(message.message));
+    }catch(error){
+      void disconnectTransport(false).then(()=>setTransportNote(`Invalid bridge response: ${error.message}`));
+    }
+  };
+  socket.onerror=()=>{
+    if(state.bridge!==socket)return;
+    void disconnectTransport(false).then(()=>setTransportNote('Wi-Fi bridge unavailable. Start the local bridge with its secret configured.'));
+  };
+  socket.onclose=()=>{
+    if(state.bridge!==socket)return;
+    void disconnectTransport(false).then(()=>setTransportNote('Wi-Fi bridge disconnected.'));
+  };
+}
 function syncHardware(){if(state.transport!=='sim'&&state.connected){try{validateProject(boardConfig(),state.parts);sendHardware(command().line)}catch(e){setTransportNote(`Configuration rejected: ${e.message}`)}}}
 function setTransportNote(text){const note=$('transport-note');if(note)note.textContent=text}
 function setOptions(select,values,current,labelFn){if(!select)return;const allowed=Array.from(values);if(current!==null&&current!==undefined&&!allowed.includes(current))allowed.push(current);select.innerHTML=allowed.map(v=>`<option value="${v===null?'':v}">${esc(labelFn(v))}</option>`).join('');select.value=current===null||current===undefined?'':String(current)}
@@ -184,7 +266,34 @@ function readLocalState(){try{const raw=globalThis.localStorage?.getItem(STORAGE
 function persistLocalState(){try{const parts=state.parts.map(p=>({name:String(p.name).slice(0,80),type:p.type,arg:p.arg,state:['ok','fault','check','unknown'].includes(p.state)?p.state:'unknown'})),events=state.events.slice(0,100).filter(e=>e&&typeof e==='object').map(e=>({at:String(e.at).slice(0,64),component:String(e.component).slice(0,80),action:String(e.action).slice(0,120)}));globalThis.localStorage?.setItem(STORAGE_KEY,JSON.stringify({schema:1,board:boardConfig(),parts,events}))}catch{}}
 function clearSavedData(){try{globalThis.localStorage?.removeItem(STORAGE_KEY)}catch{}Object.assign(state,{board:'esp32_30',sda:21,scl:22,vcc_sense:null,gnd_sense:null,parts:structuredClone(defaultParts),events:[],rail:null,pair:null,pairPending:false});render();syncHardware();setTransportNote('Saved project and history cleared on this device.')}
 function formatCaptureResult(result){const addrs=result.addresses.map(a=>`0x${a.toString(16).toUpperCase()}`).join(', ')||'none';const missed=result.missing.length?result.missing.map(a=>`0x${a.toString(16).toUpperCase()}`).join(', '):'none';const extra=result.unexpected.length?result.unexpected.map(a=>`0x${a.toString(16).toUpperCase()}`).join(', '):'none';const line=result.line;const extras=line.sample_count?` Sampled ${line.sample_count} points; SDA transitions ${line.sda_transitions}, SCL transitions ${line.scl_transitions}; START-like ${line.start_like_estimate}, STOP-like ${line.stop_like_estimate}; estimated SCL rate ${line.estimated_clock_hz?`${line.estimated_clock_hz.toFixed(1)} Hz`:'not available'} (estimate).`:'';return `${result.state.toUpperCase()}: ${result.transactions} decoded transaction(s), ${result.acked} ACK, ${result.nacked} NACK; observed addresses ${addrs}; missing expected ${missed}; unexpected ${extra}.${result.average_frequency_hz?` Average decoded frequency ${result.average_frequency_hz.toFixed(0)} Hz.`:''}${extras} ${result.explanation} Bus activity does not measure VCC or ground resistance, or prove an individual jumper.`}
-async function disconnectTransport(updateNote=true){const reader=state.serialReader,writer=state.serialWriter,port=state.serialPort,socket=state.bridge;state.connected=false;state.bridgeConnectedPending=false;state.bridgeSession=null;state.serialReader=null;state.serialWriter=null;state.serialPort=null;state.bridge=null;try{if(reader)await reader.cancel()}catch{}try{if(writer)writer.releaseLock()}catch{}try{if(port)await port.close()}catch{}try{if(socket)socket.close()}catch{}if($('disconnect-transport'))$('disconnect-transport').hidden=true;if($('connect-transport'))$('connect-transport').hidden=state.transport==='sim';if(updateNote)setTransportNote('Disconnected.');}
+async function disconnectTransport(updateNote=true){
+  const reader=state.serialReader,writer=state.serialWriter,port=state.serialPort,socket=state.bridge;
+  const hadHardwareSession=Boolean(state.connected||state.bridgeConnectedPending||reader||writer||port||socket);
+  state.connected=false;
+  state.bridgeConnectedPending=false;
+  state.bridgeSession=null;
+  state.serialReader=null;
+  state.serialWriter=null;
+  state.serialPort=null;
+  state.bridge=null;
+  if(hadHardwareSession){
+    state.parts.forEach(part=>{part.state='unknown'});
+    state.rail=null;
+    state.pair=null;
+    state.pairPending=false;
+    persistLocalState();
+    render();
+    const pairResult=$('pair-result');
+    if(pairResult){pairResult.className='result';pairResult.textContent='No recent GPIO-pair evidence.'}
+  }
+  try{if(reader)await reader.cancel()}catch{}
+  try{if(writer)writer.releaseLock()}catch{}
+  try{if(port)await port.close()}catch{}
+  try{if(socket)socket.close()}catch{}
+  if($('disconnect-transport'))$('disconnect-transport').hidden=true;
+  if($('connect-transport'))$('connect-transport').hidden=state.transport==='sim';
+  if(updateNote)setTransportNote('Disconnected.');
+}
 function setTab(tab){document.querySelectorAll('.tab').forEach(t=>{const active=t===tab;t.classList.toggle('active',active);t.setAttribute('aria-selected',String(active));t.tabIndex=active?0:-1});document.querySelectorAll('.panel').forEach(p=>{const active=p.id===tab.dataset.tab;p.classList.toggle('active',active);p.hidden=!active});if(tab.dataset.tab==='topology'){renderTopology();if(window.WireCheck3D)window.WireCheck3D.mount($('topology-stage'))}if(typeof document!=='undefined')document.title=`${tab.textContent.trim().replace(/\s+/g,' ')} · WireCheck`}
 function bind(){
   $('transport').onchange=async e=>{await disconnectTransport(false);state.transport=e.target.value;$('wifi-ip-wrap').hidden=state.transport!=='bridge';$('connect-transport').textContent=state.transport==='sim'?'Simulator active':'Connect';$('connect-transport').hidden=state.transport==='sim';$('connect-transport').disabled=state.transport==='sim';setTransportNote(state.transport==='sim'?'Simulator readings do not come from real hardware.':state.transport==='serial'?'Click Connect, then choose the ESP32 USB port.':'Run tools/wirecheck_web_bridge.py locally, enter the ESP32 IP, then click Connect.')};
