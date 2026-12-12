@@ -11,9 +11,9 @@ After setup, open the local web address printed by Streamlit. Add components in 
 ## The dashboard tabs
 
 - **Live wiring** shows cards and a 2D wiring overview. It refreshes once each second.
-- **3D wiring in the browser dashboard** uses a Three.js scene to display the ESP32-DevKitC V4 CAD model, generated component meshes, and state-colored curved wire overlays. Drag to orbit, use Shift+drag or right-drag to pan, and scroll or pinch to zoom. Use **+**, **−**, or **Reset view** to adjust the camera.
+- **3D wiring in the browser dashboard** uses a Three.js scene to display the ESP32-DevKitC V4 CAD model, generated component meshes, and state-colored curved wire overlays. Drag a component mesh to move it around the board; its logical wires redraw while it moves. Drag empty space to orbit, use Shift+drag or right-drag to pan, and scroll or pinch to zoom. Use **+**, **−**, or **Reset view** to adjust the camera.
 - **Pre-deployment test** monitors self-checking components for 10 seconds. LED and relay outputs require manual confirmation and are never switched by the test.
-- **History and report** stores events and lets you download JSON and CSV files.
+- **History and report** stores events and lets you download JSON and CSV files. Hardware telemetry records per-component connection successes, failures, and results that need checking; repeated unchanged readings are not duplicated.
 - **Firmware code** shows the actual ESP32 `.ino` file. Click the copy button on the code box, or download the file for Arduino IDE.
 
 The 3D view uses a representative CAD model and logical overlays. Green means OK, red means a fault, amber means check, and grey means the board has not supplied enough information. The model is not the user’s exact board revision, and the overlays do not show real wire locations or physical measurements.
@@ -27,7 +27,7 @@ The 3D view uses a representative CAD model and logical overlays. Green means OK
 5. `rules.py` checks the readings. For example, an I²C check looks for open-drain bus evidence, device replies, swapped SDA/SCL lines, and the expected address.
 6. The app converts each result into a simple state: OK, fault, check, or unknown.
 7. Both the 2D and 3D figures use that same state. This prevents the picture and the diagnostic cards from disagreeing.
-8. Events and tests are stored in SQLite so that the report tab can show what happened later.
+8. Connection results, user confirmations, and tests are recorded as history events so that the report tab can show what happened later. Streamlit stores these events in SQLite; the browser dashboard keeps its local history on that device.
 
 ## How to use simulation
 
@@ -197,7 +197,7 @@ This is a representative board model based on published dimensions. The colored 
 
 ### Sensor and display catalog
 
-The browser dashboard includes a searchable catalog of common modules, including HC-SR04 ultrasonic, 0.96-inch SSD1306 OLED, 16×2 LCD, BME280, MPU6050, DHT11, DHT22, PIR, photoresistor, capacitive soil moisture, servo, relay, rotary encoder, NeoPixel, and microphone modules. Catalog entries prefill a compatible WireCheck component type and a suggested address or GPIO; multi-pin modules such as HC-SR04 are intentionally labeled when the current firmware protocol only models one signal pin.
+The browser dashboard includes a searchable catalog of common modules, including HC-SR04 ultrasonic, 0.96-inch SSD1306 OLED, 16×2 LCD, BME280, MPU6050, DHT11, DHT22, PIR, photoresistor, capacitive soil moisture, servo, relay, rotary encoder, NeoPixel, and microphone modules. Catalog entries prefill a compatible WireCheck component type and a suggested address or GPIO. Selecting a catalog entry displays its complete relevant connection map—power, ground, signal or I²C bus, and module-specific optional pins. For example, HC-SR04 lists **VCC, GND, TRIG, and ECHO**, with a warning that the 5 V Echo signal must be level-shifted before it reaches a 3.3 V ESP32 input. Multi-pin modules are intentionally labeled when the current firmware protocol models only one monitored signal pin.
 
 The local 3D meshes are lightweight visual representations. Their dimensional references are the CC0 Innerscene models for the [HC-SR04 ultrasonic module](https://www.innerscene.com/tools/library/3d-parts/hc-sr04-ultrasonic-module-6c2aeced), [0.96-inch OLED breakout](https://www.innerscene.com/tools/library/3d-parts/0-96-inch-oled-breakout-e4780aab), [DHT22](https://www.innerscene.com/tools/library/3d-parts/dht22-temperature-humidity-sensor-abafcbea), [DHT11 module](https://www.innerscene.com/tools/library/3d-parts/dht11-temperature-and-humidity-sensor-module-f1d233c0), and [16×2 LCD](https://www.innerscene.com/tools/library/3d-parts/16-x-2-character-lcd-75d8c18b). These sources provide STEP downloads and viewer exports such as GLB; the public dashboard keeps the current runtime self-contained and does not fetch CAD files at runtime.
 
