@@ -186,12 +186,15 @@ test('browser 3D view loads the CC0 GLB through locally bundled Three.js and GLT
 
 test('dashboard local stylesheets, scripts, and icon all exist', () => {
   const html = fs.readFileSync(path.join(root, 'site', 'index.html'), 'utf8');
+  const baseStyles = fs.readFileSync(path.join(root, 'site', 'styles.css'), 'utf8');
   const assets = Array.from(html.matchAll(/(?:href|src)="([^"?#]+\.(?:css|js|svg))"/g), match => match[1]);
   assert.ok(assets.length > 0);
   for (const asset of assets) {
     assert.doesNotMatch(asset, /^https?:/);
     assert.ok(fs.existsSync(path.join(root, 'site', asset)), `missing local asset: ${asset}`);
   }
+  assert.match(baseStyles, /\.topology-stage \.rail\{position:absolute/);
+  assert.doesNotMatch(baseStyles, /(^|})\.rail\{position:absolute/);
 });
 
 test('mobile topology keeps eight component cards within the responsive stage', () => {
