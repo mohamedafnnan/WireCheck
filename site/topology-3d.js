@@ -27,6 +27,7 @@
   let boardHalfX = 2.6;
   let boardHalfZ = 1.45;
   let stateParts = [];
+  let componentPositions = [];
   let busPins = { sda: 21, scl: 22, board: 'esp32_30', headers: {} };
   let boardProfile = 'esp32_30';
   let stateSignature = '';
@@ -37,6 +38,11 @@
   const pointers = new Map();
   let dragStart = null;
   let previousPinchDistance = 0;
+  let draggingIndex = -1;
+  let draggingPointerId = null;
+  let dragOffset = new THREE.Vector3();
+  const raycaster = new THREE.Raycaster();
+  const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   const view = { theta: 0.32, phi: 0.83, radius: 12 };
 
   function report(message) {
@@ -264,16 +270,20 @@
       const angle = -Math.PI / 2 + (index / count) * Math.PI * 2;
       const radiusX = boardHalfX + 0.74;
       const radiusZ = boardHalfZ + 0.72;
-      const position = new THREE.Vector3(Math.cos(angle) * radiusX, 0, Math.sin(angle) * radiusZ);
+      const defaultPosition = new THREE.Vector3(Math.cos(angle) * radiusX, 0, Math.sin(angle) * radiusZ);
+      const position = componentPositions[index] ? componentPositions[index].clone() : defaultPosition;
+      if (!componentPositions[index]) componentPositions[index] = position.clone();
       const statusKey = Object.prototype.hasOwnProperty.call(STATUS_COLORS, part.state) ? part.state : 'unknown';
       const color = STATUS_COLORS[statusKey];
       const module = componentModel(part);
       module.position.copy(position);
+      module.userData.componentIndex = index;
       overlayGroup.add(module);
       const sprite = labelSprite(part.name, color);
       if (sprite) {
         sprite.position.x = position.x;
         sprite.position.z = position.z;
+        sprite.userData.componentIndex = index;
         overlayGroup.add(sprite);
       }
       const destination = new THREE.Vector3(position.x, 0.38, position.z);
@@ -344,14 +354,57 @@
     scheduleDraw();
   }
 
+  function pointerOnBoard(event) {
+    if (!camera || !canvas) return null;
+    const bounds = canvas.getBoundingClientRect();
+    const x = ((event.clientX - bounds.left) / Math.max(1, bounds.width)) * 2 - 1;
+    const y = -((event.clientY - bounds.top) / Math.max(1, bounds.height)) * 2 + 1;
+    raycaster.setFromCamera({ x, y }, camera);
+    const point = new THREE.Vector3();
+    return raycaster.ray.intersectPlane(dragPlane, point) ? point : null;
+  }
+
+  function draggableIndex(event) {
+    if (!overlayGroup || !camera || !canvas) return -1;
+    const bounds = canvas.getBoundingClientRect();
+    const x = ((event.clientX - bounds.left) / Math.max(1, bounds.width)) * 2 - 1;
+    const y = -((event.clientY - bounds.top) / Math.max(1, bounds.height)) * 2 + 1;
+    raycaster.setFromCamera({ x, y }, camera);
+    const hits = raycaster.intersectObjects(overlayGroup.children, true);
+    for (const hit of hits) {
+      let object = hit.object;
+      while (object) {
+        if (Number.isInteger(object.userData?.componentIndex)) return object.userData.componentIndex;
+        object = object.parent;
+      }
+    }
+    return -1;
+  }
+
   function pointerDown(event) {
     if (event.button !== undefined && event.button > 2) return;
     event.preventDefault();
     canvas.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pointers.size === 1) {
-      dragStart = { x: event.clientX, y: event.clientY, mode: event.button === 2 || event.shiftKey ? 'pan' : 'orbit' };
+      const index = event.button === 0 && !event.shiftKey ? draggableIndex(event) : -1;
+      if (index >= 0) {
+        const point = pointerOnBoard(event);
+        draggingIndex = index;
+        draggingPointerId = event.pointerId;
+        dragOffset.set(
+          componentPositions[index].x - (point ? point.x : componentPositions[index].x),
+          0,
+          componentPositions[index].z - (point ? point.z : componentPositions[index].z),
+        );
+        dragStart = { x: event.clientX, y: event.clientY, mode: 'drag' };
+        canvas.classList.add('is-component-dragging');
+      } else {
+        dragStart = { x: event.clientX, y: event.clientY, mode: event.button === 2 || event.shiftKey ? 'pan' : 'orbit' };
+      }
     } else if (pointers.size === 2) {
+      draggingIndex = -1;
+      draggingPointerId = null;
       const points = Array.from(pointers.values());
       previousPinchDistance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
       dragStart = null;
@@ -365,6 +418,20 @@
     const dx = event.clientX - previous.x;
     const dy = event.clientY - previous.y;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (draggingIndex >= 0 && event.pointerId === draggingPointerId) {
+      const point = pointerOnBoard(event);
+      if (point) {
+        const next = componentPositions[draggingIndex] || new THREE.Vector3();
+        next.set(
+          THREE.MathUtils.clamp(point.x + dragOffset.x, -boardHalfX - 2.4, boardHalfX + 2.4),
+          0,
+          THREE.MathUtils.clamp(point.z + dragOffset.z, -boardHalfZ - 2.1, boardHalfZ + 2.1),
+        );
+        componentPositions[draggingIndex] = next;
+        buildOverlays();
+      }
+      return;
+    }
     userMovedCamera = true;
     if (pointers.size >= 2) {
       const points = Array.from(pointers.values());
@@ -388,6 +455,12 @@
 
   function pointerEnd(event) {
     pointers.delete(event.pointerId);
+    if (event.pointerId === draggingPointerId) {
+      draggingIndex = -1;
+      draggingPointerId = null;
+      dragOffset.set(0, 0, 0);
+      canvas.classList.remove('is-component-dragging');
+    }
     if (pointers.size < 2) previousPinchDistance = 0;
     if (pointers.size === 1) {
       const point = Array.from(pointers.values())[0];
@@ -466,6 +539,7 @@
   }
 
   function update(parts, pins) {
+    const previousPositions = componentPositions;
     stateParts = Array.isArray(parts) ? parts.map(part => ({
       name: String(part.name || 'Component'),
       type: String(part.type || 'O'),
@@ -479,6 +553,7 @@
       board: boardProfile,
       headers: pins && pins.headers || {},
     };
+    componentPositions = stateParts.map((_, index) => previousPositions[index] || null);
     const nextSignature = JSON.stringify([stateParts, busPins]);
     if (stateSignature === nextSignature) return;
     stateSignature = nextSignature;
