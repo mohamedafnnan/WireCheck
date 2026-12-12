@@ -137,12 +137,14 @@ test('logical topology and Three.js updates handle zero, one, and multiple compo
   assert.deepEqual(window.WireCheck3D.updates.at(-1).pins,
     { sda: 23, scl: 22, vcc_sense: null, gnd_sense: null });
   assert.equal(window.WireCheck3D.updates.at(-1).parts[0].state, 'fault');
+  assert.equal(window.WireCheck3D.updates.at(-1).parts[0].connections.length, 4);
 
   api.state.parts.push({ name: 'Second', type: 'D', arg: 4, state: 'check' });
   assert.doesNotThrow(() => api.renderTopology());
   assert.match(componentHost.innerHTML, /Second/);
   assert.match(componentHost.innerHTML, /topology-component check/);
   assert.equal(window.WireCheck3D.updates.at(-1).parts.length, 2);
+  assert.equal(window.WireCheck3D.updates.at(-1).parts[1].connections.length, 4);
 });
 
 test('browser 3D view loads the CC0 GLB through locally bundled Three.js and GLTFLoader', () => {
@@ -172,6 +174,8 @@ test('browser 3D view loads the CC0 GLB through locally bundled Three.js and GLT
   assert.match(topology3DSource, /canvas\.addEventListener\('pointermove', pointerMove\)/);
   assert.match(topology3DSource, /componentPositions\[draggingIndex\] = next/);
   assert.match(topology3DSource, /buildOverlays\(\)/);
+  assert.match(topology3DSource, /visibleConnections\.forEach/);
+  assert.match(topology3DSource, /connectionStart\(part, connection/);
   assert.match(vendorNotes, /three.*0\.128\.0/i);
   assert.match(vendorLicense, /MIT License/);
   assert.match(html, /creativecommons\.org\/publicdomain\/zero\/1\.0/);

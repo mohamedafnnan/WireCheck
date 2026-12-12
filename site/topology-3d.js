@@ -230,6 +230,20 @@
     return new THREE.Vector3(x, 0.39, slot[0] * (boardHalfZ + 0.07));
   }
 
+  function connectionStart(part, connection, index, total) {
+    const text = String(connection || '').toLowerCase();
+    if (text.includes('sda')) return pinPosition(busPins.sda);
+    if (text.includes('scl')) return pinPosition(busPins.scl);
+    if (text.includes('gpio') || text.includes('signal') || text.includes('data') || text.includes('out') || text.includes('trig') || text.includes('echo')) return pinPosition(part.arg);
+    const fraction = total <= 1 ? 0.5 : index / (total - 1);
+    const side = index % 2 ? 1 : -1;
+    return new THREE.Vector3(
+      side * (boardHalfX + 0.18 + (index % 3) * 0.08),
+      0.39,
+      -boardHalfZ - 0.12 + fraction * (boardHalfZ * 2 + 0.24),
+    );
+  }
+
   function addWire(start, end, color, lift) {
     const midpoint = new THREE.Vector3((start.x + end.x) / 2, lift, (start.z + end.z) / 2);
     const curve = new THREE.CatmullRomCurve3([
@@ -287,14 +301,16 @@
         overlayGroup.add(sprite);
       }
       const destination = new THREE.Vector3(position.x, 0.38, position.z);
-      if (part.type === 'I') {
-        const sdaStart = pinPosition(busPins.sda);
-        const sclStart = pinPosition(busPins.scl);
-        addWire(sdaStart, new THREE.Vector3(destination.x - 0.12, destination.y, destination.z), color, 0.72 + (index % 3) * 0.08);
-        addWire(sclStart, new THREE.Vector3(destination.x + 0.12, destination.y, destination.z), color, 0.82 + (index % 3) * 0.08);
-      } else {
-        addWire(pinPosition(part.arg), destination, color, 0.76 + (index % 3) * 0.08);
-      }
+      const connections = (Array.isArray(part.connections) ? part.connections : [])
+        .filter(connection => String(connection).includes('→') && !String(connection).toLowerCase().includes('leave unconnected'));
+      const visibleConnections = connections.length ? connections : ['SIGNAL → monitored GPIO input'];
+      visibleConnections.forEach((connection, connectionIndex) => {
+        const lane = connectionIndex - (visibleConnections.length - 1) / 2;
+        const end = new THREE.Vector3(destination.x + lane * 0.09, destination.y, destination.z);
+        const start = connectionStart(part, connection, connectionIndex, visibleConnections.length);
+        const lift = 0.68 + ((connectionIndex + index) % 4) * 0.07;
+        addWire(start, end, color, lift);
+      });
     });
     scheduleDraw();
   }
@@ -545,6 +561,7 @@
       type: String(part.type || 'O'),
       arg: Number(part.arg),
       state: String(part.state || 'unknown'),
+      connections: Array.isArray(part.connections) ? part.connections.map(connection => String(connection)) : [],
     })) : [];
     boardProfile = String(pins && pins.board || 'esp32_30');
     busPins = {
