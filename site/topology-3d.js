@@ -27,7 +27,8 @@
   let boardHalfX = 2.6;
   let boardHalfZ = 1.45;
   let stateParts = [];
-  let busPins = { sda: 21, scl: 22 };
+  let busPins = { sda: 21, scl: 22, board: 'esp32_30', headers: {} };
+  let boardProfile = 'esp32_30';
   let stateSignature = '';
   let resizeObserver;
   let drawHandle = 0;
@@ -214,7 +215,11 @@
   }
 
   function pinPosition(gpio) {
-    const slot = PIN_SLOTS[Number(gpio)] || [Number(gpio) % 2 ? 1 : -1, 9];
+    const number = Number(gpio);
+    let slot = PIN_SLOTS[number];
+    const header = busPins.headers && busPins.headers[number];
+    if (!slot && Number.isFinite(Number(header))) { const n=Number(header); slot=[n%2?1:-1, Math.max(1, Math.min(18, Math.ceil(n/2)))]; }
+    if (!slot) slot = [number % 2 ? 1 : -1, 9];
     const x = ((slot[1] / 18) - 0.5) * boardHalfX * 1.55;
     return new THREE.Vector3(x, 0.39, slot[0] * (boardHalfZ + 0.07));
   }
@@ -249,6 +254,12 @@
       scheduleDraw();
       return;
     }
+    const visiblePins = Object.keys(busPins.headers || {}).map(Number).filter(Number.isFinite).slice(0, 48);
+    visiblePins.forEach(gpio => {
+      const point = pinPosition(gpio);
+      const pinTag = labelSprite(`GPIO${gpio}`, 0x7ca7c7);
+      if (pinTag) { pinTag.scale.set(0.9, 0.2, 1); pinTag.position.set(point.x, 0.58, point.z); overlayGroup.add(pinTag); }
+    });
     stateParts.forEach((part, index) => {
       const angle = -Math.PI / 2 + (index / count) * Math.PI * 2;
       const radiusX = boardHalfX + 0.74;
@@ -299,6 +310,7 @@
   function loadBoard() {
     report('Loading the local CC0 ESP32 board model with Three.js…');
     const loader = new THREE.GLTFLoader();
+    if (boardProfile !== 'esp32_30' && boardProfile !== 'esp32_38') { fallbackBoard(); report('Showing a procedural board for this variant; GPIO labels and logical endpoints follow the selected profile.'); fitRenderer(); return; }
     loader.load('assets/esp32-devkitc-v4.glb', gltf => {
       const model = gltf.scene;
       const bounds = new THREE.Box3().setFromObject(model);
@@ -460,9 +472,12 @@
       arg: Number(part.arg),
       state: String(part.state || 'unknown'),
     })) : [];
+    boardProfile = String(pins && pins.board || 'esp32_30');
     busPins = {
       sda: Number(pins && pins.sda) || 21,
       scl: Number(pins && pins.scl) || 22,
+      board: boardProfile,
+      headers: pins && pins.headers || {},
     };
     const nextSignature = JSON.stringify([stateParts, busPins]);
     if (stateSignature === nextSignature) return;

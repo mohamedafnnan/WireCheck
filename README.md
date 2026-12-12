@@ -436,3 +436,16 @@ The repository includes `docs/multichannel-continuity-review.md`, which evaluate
 WireCheck's current GPIO-pair feature is only a weak-pull screening test. It is not a full harness continuity tester, resistance measurement, insulation test, or certified safety instrument. Do not connect it to mains, energized equipment, unknown circuits, or a harness that remains connected to another power source. Wireless telemetry cannot prove an electrical path.
 
 A future 50–100+ channel implementation must first define two-end fixtures, drive/sense switching that prevents sneak paths, current limits and input protection, measurement thresholds, an endpoint-map protocol, and bench tests for known-good, open, shorted, and miswired harnesses. The report's recommendations are recorded as a roadmap rather than being presented as implemented functionality.
+
+## Board profiles and board-aware 3D wiring
+
+The dashboard now requires an explicit board profile in the configuration sidebar. It supports:
+
+- **ESP32 DevKit 30-pin (WROOM)** — classic ESP32 defaults to SDA GPIO21 and SCL GPIO22.
+- **ESP32 DevKit 38-pin (WROOM)** — classic ESP32 header expansion with input-only GPIO34–39 exposed as appropriate.
+- **ESP32-S3-DevKitC-1** — defaults to SDA GPIO8 and SCL GPIO9; USB GPIO19/20, UART GPIO43/44, GPIO48, and Octal flash/PSRAM caveats are called out.
+- **ESP32 Mini · compact S3 reference** — follows the Arduino Nano ESP32 mapping as a named reference only. “ESP32 Mini” is not a universal electrical or mechanical standard, so the exact silkscreen must be checked before wiring.
+
+The selected profile controls supported GPIO validation, ADC sense options, default I²C pins, persisted project state, pinout exports, firmware selection, and the logical 3D wire endpoints. The 3D scene displays GPIO labels and physical header references from the selected profile. The classic profiles can use the bundled local DevKitC V4 GLB; S3 and compact-S3 profiles intentionally use clearly labeled procedural board meshes because a generic model would imply an inaccurate physical layout. The overlay remains logical evidence, not a measured wire location.
+
+Firmware sources and PlatformIO environments are available at `firmware/wirecheck_esp32_30`, `firmware/wirecheck_esp32_38`, `firmware/wirecheck_esp32_s3`, and `firmware/wirecheck_esp32_mini_s3`. The compact S3 firmware is explicitly tied to the Arduino Nano ESP32 reference and must not be treated as a universal third-party Mini sketch. Source links and pin-table notes are collected in [`docs/board-reference-sources.md`](docs/board-reference-sources.md).

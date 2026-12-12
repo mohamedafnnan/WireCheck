@@ -104,3 +104,5 @@ body { background: #f1f5f9; }
   .wire-row { grid-template-columns: 76px minmax(25px, 1fr) 82px; gap: 7px; }
   .component-catalog { max-height: 220px; }
 }
+#board-warning{border-left:3px solid #e8ae32;padding-left:10px}
+#firmware-board-note{display:block;margin-top:8px}
