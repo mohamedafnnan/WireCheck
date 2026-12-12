@@ -95,6 +95,33 @@ test('every catalog module exposes a complete relevant connection map', () => {
   assert.equal(api.CATALOG_CONNECTIONS.hcsr04.length, 4);
 });
 
+test('GPIO budgeting accounts for multi-pin sensors and shared I²C devices', () => {
+  const { api, element } = dashboard();
+  const hcsr04 = api.COMPONENT_CATALOG.find(item => item.id === 'hcsr04');
+  const rotary = api.COMPONENT_CATALOG.find(item => item.id === 'rotary');
+  const oled = api.COMPONENT_CATALOG.find(item => item.id === 'oled096');
+  assert.equal(api.gpioRequirement({ name: hcsr04.name, type: hcsr04.type, arg: hcsr04.arg }), 2);
+  assert.equal(api.gpioRequirement({ name: rotary.name, type: rotary.type, arg: rotary.arg }), 3);
+  assert.equal(api.gpioRequirement({ name: oled.name, type: oled.type, arg: oled.arg }), 0);
+
+  api.state.parts = [
+    { name: hcsr04.name, type: hcsr04.type, arg: 27, state: 'unknown' },
+    { name: rotary.name, type: rotary.type, arg: 14, state: 'unknown' },
+    { name: oled.name, type: oled.type, arg: 60, state: 'unknown' },
+  ];
+  const budget = api.gpioBudget();
+  assert.equal(budget.available, 15);
+  assert.equal(budget.required, 5);
+  assert.equal(budget.remaining, 10);
+  assert.doesNotThrow(() => api.validateProject({ board: 'esp32_30', sda: 21, scl: 22, vcc_sense: null, gnd_sense: null }, api.state.parts));
+
+  api.renderComponents();
+  assert.match(element('gpio-budget').textContent, /GPIO budget: 5 needed · 10 free/);
+  assert.match(element('component-list').innerHTML, /2 GPIOs/);
+  assert.match(element('component-list').innerHTML, /3 GPIOs/);
+  assert.match(element('component-list').innerHTML, /0 GPIO/);
+});
+
 test('hardware connection successes and failures are recorded in history', () => {
   const { api } = dashboard();
   api.state.parts = [{ name: 'DHT', type: 'D', arg: 4, state: 'unknown' }];

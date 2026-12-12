@@ -14,6 +14,8 @@ body { background: #f1f5f9; }
 .sidebar section { padding-bottom: 18px; margin-bottom: 18px; }
 .sidebar h2 { text-transform: uppercase; letter-spacing: .08em; font-size: 11px; }
 .sidebar-note { line-height: 1.55; }
+.gpio-budget { margin: -5px 0 9px; color: #6d8197; font-size: 11px; }
+.gpio-budget.is-over { color: #a32e2e; font-weight: 700; }
 .project-tools { display: grid; gap: 8px; }
 .safety-mini { line-height: 1.45; }
 .safety-mini ul { padding-left: 18px; margin: 7px 0 9px; }
