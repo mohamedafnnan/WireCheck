@@ -13,9 +13,23 @@
       "additionalProperties": false,
       "required": ["sda", "scl"],
       "properties": {
-        "sda": {"type": "integer", "enum": [4,5,13,14,15,16,17,18,19,21,22,23,25,26,27,32,33]},
-        "scl": {"type": "integer", "enum": [4,5,13,14,15,16,17,18,19,21,22,23,25,26,27,32,33]}
-      }
+        "sda": {"type": "integer", "enum": [4, 5, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33]},
+        "scl": {"type": "integer", "enum": [4, 5, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33]},
+        "vcc_sense": {"type": ["integer", "null"], "enum": [32, 33, null]},
+        "gnd_sense": {"type": ["integer", "null"], "enum": [32, 33, null]}
+      },
+      "allOf": [
+        {"not": {"required": ["vcc_sense", "gnd_sense"], "properties": {"vcc_sense": {"const": 32}, "gnd_sense": {"const": 32}}}},
+        {"not": {"required": ["vcc_sense", "gnd_sense"], "properties": {"vcc_sense": {"const": 33}, "gnd_sense": {"const": 33}}}},
+        {"not": {"required": ["sda", "vcc_sense"], "properties": {"sda": {"const": 32}, "vcc_sense": {"const": 32}}}},
+        {"not": {"required": ["sda", "vcc_sense"], "properties": {"sda": {"const": 33}, "vcc_sense": {"const": 33}}}},
+        {"not": {"required": ["sda", "gnd_sense"], "properties": {"sda": {"const": 32}, "gnd_sense": {"const": 32}}}},
+        {"not": {"required": ["sda", "gnd_sense"], "properties": {"sda": {"const": 33}, "gnd_sense": {"const": 33}}}},
+        {"not": {"required": ["scl", "vcc_sense"], "properties": {"scl": {"const": 32}, "vcc_sense": {"const": 32}}}},
+        {"not": {"required": ["scl", "vcc_sense"], "properties": {"scl": {"const": 33}, "vcc_sense": {"const": 33}}}},
+        {"not": {"required": ["scl", "gnd_sense"], "properties": {"scl": {"const": 32}, "gnd_sense": {"const": 32}}}},
+        {"not": {"required": ["scl", "gnd_sense"], "properties": {"scl": {"const": 33}, "gnd_sense": {"const": 33}}}}
+      ]
     },
     "components": {
       "type": "array",
@@ -28,8 +42,12 @@
           "name": {"type": "string", "minLength": 1},
           "kind": {"enum": ["i2c", "dht", "sensor", "button", "buzzer", "led_or_relay"]},
           "address": {"anyOf": [{"type": "integer", "minimum": 1, "maximum": 126}, {"type": "string", "pattern": "^(0[xX][0-9a-fA-F]+|[0-9]+)$"}]},
-          "gpio": {"type": "integer", "enum": [4,5,13,14,15,16,17,18,19,21,22,23,25,26,27,32,33]}
-        }
+          "gpio": {"type": "integer", "enum": [4, 5, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33]}
+        },
+        "oneOf": [
+          {"properties": {"kind": {"const": "i2c"}}, "required": ["address"], "not": {"required": ["gpio"]}},
+          {"properties": {"kind": {"enum": ["dht", "sensor", "button", "buzzer", "led_or_relay"]}}, "required": ["gpio"], "not": {"required": ["address"]}}
+        ]
       }
     }
   }

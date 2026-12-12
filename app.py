@@ -16,14 +16,16 @@ from station import SIM_STATES, SIMULATOR, WIFI, Station, ports
 from audio_detection import classify_buzzer_audio
 from buzzer_audio import buzzer_audio
 from wirecheck_import import parse_wirecheck_bytes, project_to_document
+from logic_analyzer import analyze_capture, parse_capture_bytes
 
 SAVED = Path(__file__).with_name("components.json")
-DEFAULT = dict(sda=21, scl=22, parts=[dict(name="OLED", type="I", arg=0x3C),
+DEFAULT = dict(sda=21, scl=22, vcc_sense=None, gnd_sense=None, parts=[dict(name="OLED", type="I", arg=0x3C),
                                       dict(name="Buzzer", type="Z", arg=25)])
 COLOURS = {"ok": "#2e9e5b", "fault": "#d64545", "check": "#d99a00", "unknown": "#8a8f98"}
 LABELS = {"ok": "OK", "fault": "FAULT", "check": "check", "unknown": "not known"}
 KNOWN = {"OLED": "0x3C", "BMP280": "0x76", "MPU6050": "0x68", "Other": ""}
 MODEL = Path(__file__).with_name("assets") / "esp32-devkit-board.glb"
+FIRMWARE = Path(__file__).with_name("firmware") / "wirecheck_i2c" / "wirecheck_i2c.ino"
 
 st.set_page_config(page_title="WireCheck", layout="wide")
 
@@ -72,6 +74,10 @@ def save():
 
 def pinout_rows():
     assigned = {project["sda"]: "I²C SDA", project["scl"]: "I²C SCL"}
+    if project.get("vcc_sense") is not None:
+        assigned[project["vcc_sense"]] = "VCC ADC sense"
+    if project.get("gnd_sense") is not None:
+        assigned[project["gnd_sense"]] = "Ground ADC sense"
     for part in parts:
         if part["type"] != "I":
             assigned[part["arg"]] = f"{part['name']} ({TYPES[part['type']][0]})"
@@ -82,7 +88,9 @@ def pinout_rows():
 def pinout_markdown(rows):
     lines = ["# WireCheck GPIO pinout", "", "| GPIO | Role | Configured |", "|---:|---|:---:|"]
     lines.extend(f"| {row['gpio']} | {row['role']} | {'yes' if row['configured'] else 'no'} |" for row in rows)
-    lines.extend(["", f"I²C SDA: GPIO{project['sda']}", f"I²C SCL: GPIO{project['scl']}", ""])
+    lines.extend(["", f"I²C SDA: GPIO{project['sda']}", f"I²C SCL: GPIO{project['scl']}",
+                  f"VCC ADC sense: {project.get('vcc_sense') or 'not configured'}",
+                  f"Ground ADC sense: {project.get('gnd_sense') or 'not configured'}", ""])
     return "\n".join(lines)
 
 
@@ -201,7 +209,8 @@ with st.sidebar:
                 arg = None
         else:
             name = st.text_input("Name", TYPES[kind][0].split(" (")[0], key=f"n-{kind}")
-            used = {p["arg"] for p in parts if p["type"] != "I"} | {project["sda"], project["scl"]}
+            used = ({p["arg"] for p in parts if p["type"] != "I"} |
+                    {project["sda"], project["scl"], project.get("vcc_sense"), project.get("gnd_sense")})
             arg = st.selectbox("Signal pin", [p for p in PINS if p not in used])
         if st.button("Add", type="primary", width="stretch", disabled=len(parts) >= MAX_PARTS):
             new = dict(name=name.strip(), type=kind, arg=arg)
@@ -216,14 +225,40 @@ with st.sidebar:
 
     with st.expander("I2C bus pins"):
         for key, label in (("sda", "SDA pin"), ("scl", "SCL pin")):
-            value = st.selectbox(label, PINS, index=PINS.index(project[key]))
+            occupied = ({p["arg"] for p in parts if p["type"] != "I"} |
+                        {project.get("vcc_sense"), project.get("gnd_sense"), project["sda" if key == "scl" else "scl"]})
+            choices = [pin for pin in PINS if pin == project[key] or pin not in occupied]
+            value = st.selectbox(label, choices, index=choices.index(project[key]))
             if value != project[key]:
+                old = project[key]
                 project[key] = value
-                save()
+                if not save():
+                    project[key] = old
+                    st.rerun()
+    with st.expander("Optional VCC and ground sense"):
+        st.caption("For isolated, disconnected low-voltage experiments only. VCC needs the 100 kΩ/33 kΩ divider; ground is a low-current weak-pull presence check. Neither measures resistance or proves safety-ground integrity.")
+        for key, label in (("vcc_sense", "VCC ADC sense"), ("gnd_sense", "Ground ADC sense")):
+            occupied = ({project.get("sda"), project.get("scl"),
+                         project.get("gnd_sense" if key == "vcc_sense" else "vcc_sense")} |
+                        {p["arg"] for p in parts if p["type"] != "I"})
+            choices = [None] + [pin for pin in (32, 33)
+                                if pin == project.get(key) or pin not in occupied]
+            current = project.get(key)
+            value = st.selectbox(label, choices, index=choices.index(current) if current in choices else 0,
+                                 format_func=lambda pin: "Not configured" if pin is None else f"GPIO{pin}", key=f"sense-{key}")
+            if value != current:
+                old = current
+                project[key] = value
+                if not save():
+                    project[key] = old
+                    st.rerun()
     with st.expander("Export pinout"):
         rows = pinout_rows()
         st.download_button("Download pinout (.md)", pinout_markdown(rows), "wirecheck_pinout.md", "text/markdown", on_click="ignore")
-        st.download_button("Download pinout (.json)", json.dumps(dict(sda=project["sda"], scl=project["scl"], pins=rows), indent=2), "wirecheck_pinout.json", "application/json", on_click="ignore")
+        st.download_button("Download pinout (.json)", json.dumps(dict(sda=project["sda"], scl=project["scl"],
+                                                                           vcc_sense=project.get("vcc_sense"),
+                                                                           gnd_sense=project.get("gnd_sense"),
+                                                                           pins=rows), indent=2), "wirecheck_pinout.json", "application/json", on_click="ignore")
         st.download_button("Download pinout (.csv)", pinout_csv(rows), "wirecheck_pinout.csv", "text/csv", on_click="ignore")
     with st.expander("Import AI-generated wiring"):
         st.caption("Upload a WireCheck JSON artifact, or Markdown/text containing one fenced JSON artifact. The imported project drives the existing wiring diagrams and diagnostics.")
@@ -238,12 +273,26 @@ with st.sidebar:
             except (ValueError, UnicodeDecodeError) as exc:
                 st.error(f"Import rejected: {exc}")
         st.download_button("Download current AI artifact (.json)", json.dumps(project_to_document(project), indent=2), "wirecheck.project.json", "application/json", on_click="ignore")
+    with st.expander("Logic analyzer capture"):
+        st.caption("Upload decoded I²C CSV/JSON or sampled CSV with timestamp, SDA, and SCL columns. Files are analyzed locally in this app session; capture evidence is not saved to the project or event database.")
+        example = Path(__file__).with_name("tests") / "fixtures" / "logic_analyzer_ack.csv"
+        if example.exists():
+            st.download_button("Download example capture", example.read_bytes(), "wirecheck_i2c_example.csv", "text/csv", on_click="ignore")
+        capture_file = st.file_uploader("Capture file", type=["csv", "json"], key="logic-analyzer-capture")
+        if capture_file is not None:
+            try:
+                capture_rows = parse_capture_bytes(capture_file.getvalue())
+                expected = [part["arg"] for part in parts if part["type"] == "I"]
+                st.session_state.logic_capture = analyze_capture(capture_rows, expected)
+            except ValueError as exc:
+                st.session_state.logic_capture = None
+                st.error(f"Capture rejected: {exc}")
 
-errors = problems(parts, project["sda"], project["scl"])
+errors = validate_project(project)
 if errors:
     st.error("; ".join(errors))
     st.stop()
-station.configure(port, parts, project["sda"], project["scl"])
+station.configure(port, parts, project["sda"], project["scl"], project.get("vcc_sense"), project.get("gnd_sense"))
 
 if port == SIMULATOR:
     with st.sidebar:
@@ -259,7 +308,8 @@ if port == SIMULATOR:
     st.warning("SIMULATION: these readings do not come from real hardware.")
 if not parts:
     st.info("No components are configured. The safe GPIO-pair screening test remains available in the Pre-deployment test tab.")
-live, topology, test, history = st.tabs(["Live wiring", "3D wiring", "Pre-deployment test", "History and report"])
+live, topology, test, history, firmware = st.tabs(
+    ["Live wiring", "3D wiring", "Pre-deployment test", "History and report", "Firmware code"])
 
 
 @st.fragment(run_every=1)
@@ -267,6 +317,31 @@ def live_view():
     if station.error:
         st.error(f"Connection problem: {station.error}")
     view = station.view()
+    rail = station.sample.get("rail") if station.sample else None
+    if rail:
+        vcc_state = rail.get("vcc_state", "unknown") if project.get("vcc_sense") is not None else "unknown"
+        gnd_state = rail.get("gnd_state", "unknown") if project.get("gnd_sense") is not None else "unknown"
+        vcc_text = "unstable" if vcc_state == "unstable" else vcc_state
+        span = rail.get("vcc_span_mv")
+        span_text = f"; recent span {span} mV" if span is not None else ""
+        st.info(f"Rail evidence · VCC: {vcc_text} ({rail.get('vcc_mv', -1)} mV{span_text}) · "
+                f"Ground path present/open/check evidence: {gnd_state} ({rail.get('gnd_mv', -1)} mV). "
+                "VCC is voltage evidence; the weak-pull ground check does not measure resistance or prove protective-earth integrity.")
+    capture = st.session_state.get("logic_capture")
+    if capture:
+        state_label = {"ok": "Bus evidence OK", "fault": "Bus fault evidence", "check": "Bus needs checking", "unknown": "Not enough analyzer evidence"}[capture["state"]]
+        st.subheader("Logic-analyzer evidence")
+        st.write(f"**{state_label}** · {capture['transactions']} decoded transaction(s) · "
+                 f"{capture['acked']} ACK · {capture['nacked']} NACK · "
+                 f"addresses: {', '.join(hex(a) for a in capture['addresses']) or 'none'}")
+        if capture.get("frequency_hz"):
+            st.caption(f"Average decoded bus frequency: {capture['frequency_hz']:.0f} Hz")
+        line = capture.get("line", {})
+        if line.get("sample_count"):
+            st.caption(f"Sampled {line['sample_count']} points · transitions {line.get('transitions')} · "
+                       f"START-like {line.get('start_like_estimate')} / STOP-like {line.get('stop_like_estimate')} events · "
+                       f"estimated clock {line.get('estimated_clock_hz') or 'not available'} Hz. Derived waveform values are estimates.")
+        st.caption(capture["explanation"])
     cols = st.columns(4)
     for col, state, label in zip(cols, ["ok", "fault", "check", "unknown"],
                                  ["Working", "Faulty", "Need your check", "Not known"]):
@@ -282,15 +357,16 @@ def live_view():
             if d["fix"]:
                 st.write(d["fix"])
             if station.unstable(d["name"]):
-                st.warning("Readings keep changing: probably a loose wire.")
-            if d["type"] in "ZO":
-                a, b, c = st.columns(3)
-                if a.button("Test", key=f"t-{i}", width="stretch"):
+                st.warning("Readings keep changing; check the signal and repeat under unchanged conditions.")
+            if d["type"] == "Z":
+                if st.button("Test buzzer", key=f"t-{i}", width="stretch"):
                     station.trigger(i)
-                if b.button("It worked", key=f"y-{i}", width="stretch"):
+            if d["type"] in "ZO":
+                a, b = st.columns(2)
+                if a.button("It worked" if d["type"] == "Z" else "I checked it; it worked", key=f"y-{i}", width="stretch"):
                     station.confirm(d["name"], True)
                     st.rerun(scope="fragment")
-                if c.button("Nothing happened", key=f"x-{i}", width="stretch"):
+                if b.button("Nothing happened" if d["type"] == "Z" else "I checked it; it did not work", key=f"x-{i}", width="stretch"):
                     station.confirm(d["name"], False)
                     st.rerun(scope="fragment")
             if d["type"] == "Z":
@@ -311,11 +387,7 @@ def live_view():
 
 @st.fragment(run_every=1)
 def topology_view():
-    st.write("This is a live schematic, not a camera view. A simulator fault or a real wiring change updates the matching connection colour.")
-    if MODEL.exists():
-        encoded = base64.b64encode(MODEL.read_bytes()).decode("ascii")
-        components.html(f'''<script type="module" src="https://unpkg.com/@google/model-viewer@4.0.0/dist/model-viewer.min.js"></script>
-        <model-viewer src="data:model/gltf-binary;base64,{encoded}" camera-controls auto-rotate shadow-intensity="1" style="width:100%;height:260px;background:#f7f8fa"></model-viewer>''', height=280)
+    st.write("This is an offline Plotly schematic, not a camera view. Solid or dashed logical overlays are inferred from project wiring and status; only the separate ADC telemetry is measured voltage/presence evidence.")
     view = station.view()
     st.plotly_chart(topology_3d_figure(view), width="stretch", config={"displayModeBar": True})
     st.caption("Green = working · red = fault · amber = check this connection · grey = no board data")
@@ -327,7 +399,8 @@ def test_view():
              "Check buzzers, LEDs and buttons on the Live tab first, or the result is INCOMPLETE.")
     st.markdown("### GPIO-pair weak-pull screening")
     st.caption("Both pins must be unused and disconnected from external loads. This is a weak-pull screening test, not a resistance measurement, Kelvin continuity test, or general-purpose short locator.")
-    occupied = {project["sda"], project["scl"]} | {p["arg"] for p in parts if p["type"] != "I"}
+    occupied = ({project["sda"], project["scl"], project.get("vcc_sense"), project.get("gnd_sense")} |
+                {p["arg"] for p in parts if p["type"] != "I"})
     available = [pin for pin in PINS if pin not in occupied]
     if len(available) >= 2:
         pair_a, pair_b = st.columns(2)
@@ -343,7 +416,7 @@ def test_view():
         elif pair["result"] == "short":
             st.warning(f"Likely connected/shorted: GPIO{pair['a']} and GPIO{pair['b']} ({pair['agreement']:.0f}% agreement).")
         elif pair["result"] == "separate":
-            st.success(f"No short detected: GPIO{pair['a']} and GPIO{pair['b']} ({pair['agreement']:.0f}% agreement).")
+            st.success(f"No connection detected by weak-pull screening: GPIO{pair['a']} and GPIO{pair['b']} ({pair['agreement']:.0f}% agreement). This is not a resistance or continuity measurement.")
         elif pair["result"] == "inconclusive":
             st.warning("GPIO-pair screening was inconclusive; repeat with both pins unloaded.")
     else:
@@ -387,6 +460,19 @@ def history_view():
         st.rerun(scope="fragment")
 
 
+def firmware_view():
+    st.write("This is the ESP32 firmware stored in the project. You can copy it into Arduino IDE.")
+    st.caption("The code shown here is the tracked .ino file. Wi-Fi credentials stay in your local, ignored wirecheck_secrets.h file and are not shown here.")
+    try:
+        source = FIRMWARE.read_text(encoding="utf-8")
+    except OSError as exc:
+        st.error(f"Firmware file could not be opened: {exc}")
+        return
+    st.download_button(
+        "Download firmware (.ino)", source, "wirecheck_i2c.ino", "text/plain", on_click="ignore")
+    st.code(source, language="cpp", line_numbers=True)
+
+
 with live:
     live_view()
 with topology:
@@ -395,3 +481,5 @@ with test:
     test_view()
 with history:
     history_view()
+with firmware:
+    firmware_view()

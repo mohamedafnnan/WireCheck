@@ -11,7 +11,7 @@ from pathlib import Path
 import serial
 from serial.tools import list_ports
 
-from rules import PINS, command, diagnose, signed_command, validate_sample
+from rules import PINS, command, diagnose, signed_command, validate_project, validate_sample
 
 SIMULATOR = "Simulator (no hardware)"
 WIFI = "Wi-Fi (over the air)"
@@ -41,6 +41,8 @@ class Station:
                   " result TEXT, details TEXT)")
         self.lock = threading.RLock()
         self.port, self.parts, self.sda, self.scl = SIMULATOR, [], 21, 22
+        self.vcc_sense, self.gnd_sense = None, None
+        self._vcc_history = []
         self.sim, self.error, self.outbox = {}, "", []
         self._reset()
         threading.Thread(target=self._loop, daemon=True).start()
@@ -62,6 +64,7 @@ class Station:
 
     def _reset(self):
         self.sample, self.sample_at, self.since = None, 0.0, time.time()
+        self._vcc_history = []
         self.status, self.pending, self.history = {}, {}, {}
         self.sim = {}
         self.confirmed, self.buttons, self.test, self.board_ip = {}, {}, None, None
@@ -69,17 +72,25 @@ class Station:
         self.gpio_pair_pending = None
         self.outbox = []
 
-    def configure(self, port, parts, sda, scl):
+    def configure(self, port, parts, sda, scl, vcc_sense=None, gnd_sense=None):
+        errors = validate_project(dict(parts=parts, sda=sda, scl=scl,
+                                       vcc_sense=vcc_sense, gnd_sense=gnd_sense))
+        if errors:
+            raise ValueError("Invalid station configuration: " + "; ".join(errors))
         with self.lock:
-            if (port, parts, sda, scl) != (self.port, self.parts, self.sda, self.scl):
+            if (port, parts, sda, scl, vcc_sense, gnd_sense) != (self.port, self.parts, self.sda, self.scl, self.vcc_sense, self.gnd_sense):
                 self.port, self.sda, self.scl, self.error = port, sda, scl, ""
+                self.vcc_sense, self.gnd_sense = vcc_sense, gnd_sense
                 self.parts = [dict(p) for p in parts]
                 self._reset()
 
     def trigger(self, index):
-        """Ask the board to switch on one output."""
+        """Queue only the controlled buzzer output test; other loads stay manual."""
         with self.lock:
+            if index < 0 or index >= len(self.parts) or self.parts[index]["type"] != "Z":
+                return False
             self.outbox.append(f"T {index}\n".encode())
+            return True
 
     def identify_buzzer(self, index):
         """Start the controlled firmware probe for a configured buzzer."""
@@ -92,7 +103,8 @@ class Station:
     def probe_gpio_pair(self, a, b):
         """Queue a weak-pull screening probe, refusing occupied or unsafe pins."""
         with self.lock:
-            occupied = {self.sda, self.scl} | {p["arg"] for p in self.parts if p["type"] != "I"}
+            occupied = {self.sda, self.scl, self.vcc_sense, self.gnd_sense} | {
+                p["arg"] for p in self.parts if p["type"] != "I"}
             if a not in PINS or b not in PINS or a == b or a in occupied or b in occupied:
                 return False
             self.gpio_pair_pending = (a, b)
@@ -141,7 +153,7 @@ class Station:
             s["sda"], s["scl"], s["found"], s["reversed"]
         except (ValueError, KeyError, TypeError):
             return None
-        expected_cfg = command(self.parts, self.sda, self.scl)[0]
+        expected_cfg = command(self.parts, self.sda, self.scl, self.vcc_sense, self.gnd_sense)[0]
         if isinstance(cfg_id, int) and cfg_id != expected_cfg:
             return False
         if isinstance(results, list) and len(results) != len(self.parts):
@@ -149,6 +161,14 @@ class Station:
         if validate_sample(s, self.parts):
             return None
         with self.lock:
+            rail = s.get("rail")
+            if self.vcc_sense is not None and rail and rail.get("vcc_mv", -1) >= 0:
+                self._vcc_history.append(rail["vcc_mv"])
+                del self._vcc_history[:-8]
+                span = max(self._vcc_history) - min(self._vcc_history)
+                rail["vcc_span_mv"] = max(rail.get("vcc_span_mv", 0), span)
+                if span > 100 and rail.get("vcc_state") == "ok":
+                    rail["vcc_state"] = "unstable"
             self.sample, self.sample_at = s, time.time()
             pair = s.get("gpio_pair")
             if pair is not None and self.gpio_pair_pending == (pair["a"], pair["b"]):
@@ -242,11 +262,14 @@ class Station:
                     r.append(-1 if s == "Signal wire pulled" else 1)
                 else:
                     r.append(int(s == "Pressed"))
-            self.handle_line(json.dumps(dict(cfg=command(self.parts, self.sda, self.scl)[0],
+            self.handle_line(json.dumps(dict(cfg=command(self.parts, self.sda, self.scl, self.vcc_sense, self.gnd_sense)[0],
                                              sda=sda, scl=scl, found=found,
                                              reversed=reversed_, r=r,
                                              line=dict(sda_drive_low=1, scl_drive_low=1,
-                                                       sda_released_high=sda, scl_released_high=scl))))
+                                                       sda_released_high=sda, scl_released_high=scl),
+                                             rail=dict(vcc_mv=3300, gnd_mv=0,
+                                                       vcc_state="ok" if self.vcc_sense is not None else "unknown",
+                                                       gnd_state="ok" if self.gnd_sense is not None else "unknown"))))
 
     def _encode_command(self, message):
         """Authenticate Wi-Fi commands; USB serial remains local and unauthenticated."""
@@ -292,7 +315,7 @@ class Station:
                         if accepted is not None:
                             board = sender
                         if accepted is False:
-                            encoded = self._encode_command(command(self.parts, self.sda, self.scl)[1].encode())
+                            encoded = self._encode_command(command(self.parts, self.sda, self.scl, self.vcc_sense, self.gnd_sense)[1].encode())
                             if encoded:
                                 link.sendto(encoded, sender)
                     except socket.timeout:
@@ -306,7 +329,7 @@ class Station:
                         link.write(message)
                     line = link.readline().decode(errors="replace").strip()
                     if line and self.handle_line(line) is False:
-                        link.write(command(self.parts, self.sda, self.scl)[1].encode())
+                        link.write(command(self.parts, self.sda, self.scl, self.vcc_sense, self.gnd_sense)[1].encode())
                     self.error = ""
             except (serial.SerialException, OSError) as exc:
                 if link:
