@@ -1,2 +1,0 @@
-timestamp,address,direction,ack,frequency_hz
-0.001,0x76,write,NACK,100000

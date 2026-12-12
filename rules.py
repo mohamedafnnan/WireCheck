@@ -12,7 +12,6 @@ TYPES = {
     "O": ("LED or relay module", False),
 }
 PINS = [4, 5, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33]
-ADC_SENSE_PINS = [32, 33]
 MAX_PARTS = 8
 SILENT_AFTER = 5.0
 DHT_OK = 1
@@ -30,21 +29,13 @@ def validate_project(project):
     errors = []
     if not isinstance(project, dict):
         return ["Project must be a JSON object"]
-    if set(project) - {"sda", "scl", "vcc_sense", "gnd_sense", "parts"}:
-        errors.append("Project contains unsupported fields")
     sda, scl, parts = project.get("sda"), project.get("scl"), project.get("parts")
-    vcc_sense, gnd_sense = project.get("vcc_sense"), project.get("gnd_sense")
     if not _integer(sda) or sda not in PINS:
         errors.append("SDA must be a supported GPIO number")
     if not _integer(scl) or scl not in PINS:
         errors.append("SCL must be a supported GPIO number")
     if _integer(sda) and _integer(scl) and sda == scl:
         errors.append("SDA and SCL must use different GPIO pins")
-    for field, value in (("vcc_sense", vcc_sense), ("gnd_sense", gnd_sense)):
-        if value is not None and (not _integer(value) or value not in ADC_SENSE_PINS):
-            errors.append(f"{field} must be GPIO32, GPIO33, or null")
-    if _integer(vcc_sense) and _integer(gnd_sense) and vcc_sense == gnd_sense:
-        errors.append("VCC and ground sense pins must be different")
     if not isinstance(parts, list):
         return errors + ["parts must be a list"]
     if len(parts) > MAX_PARTS:
@@ -55,16 +46,14 @@ def validate_project(project):
         if not isinstance(part, dict):
             errors.append(f"{prefix} must be an object")
             continue
-        if set(part) - {"name", "type", "arg"}:
-            errors.append(f"{prefix} contains unsupported fields")
         name, kind, arg = part.get("name"), part.get("type"), part.get("arg")
         if not isinstance(name, str) or not name.strip():
             errors.append(f"{prefix} needs a non-empty name")
-        elif name.strip().casefold() in names:
+        elif name in names:
             errors.append(f"Duplicate component name: {name}")
         else:
-            names.add(name.strip().casefold())
-        if not isinstance(kind, str) or kind not in TYPES:
+            names.add(name)
+        if kind not in TYPES:
             errors.append(f"{prefix} has an unknown component type")
             continue
         if not _integer(arg):
@@ -84,28 +73,18 @@ def validate_project(project):
         used_pins.append(sda)
     if _integer(scl):
         used_pins.append(scl)
-    if _integer(vcc_sense):
-        used_pins.append(vcc_sense)
-    if _integer(gnd_sense):
-        used_pins.append(gnd_sense)
     clashes = sorted({pin for pin in used_pins if used_pins.count(pin) > 1})
     errors.extend(f"Pin used twice: GPIO{pin}" for pin in clashes if f"Pin used twice: GPIO{pin}" not in errors)
     return errors
 
 
-def problems(parts, sda, scl, vcc_sense=None, gnd_sense=None):
-    project_errors = validate_project({"parts": parts, "sda": sda, "scl": scl,
-                                        "vcc_sense": vcc_sense, "gnd_sense": gnd_sense})
+def problems(parts, sda, scl):
+    project_errors = validate_project({"parts": parts, "sda": sda, "scl": scl})
     return project_errors
 
 
-def command(parts, sda, scl, vcc_sense=None, gnd_sense=None):
-    options = []
-    if vcc_sense is not None:
-        options.append(f"V:{vcc_sense}")
-    if gnd_sense is not None:
-        options.append(f"G:{gnd_sense}")
-    body = ";".join(options + [f"{p['type']}:{p['arg']}" for p in parts])
+def command(parts, sda, scl):
+    body = ";".join(f"{p['type']}:{p['arg']}" for p in parts)
     cfg_id = zlib.crc32(f"{sda} {scl} {body}".encode()) & 0x7FFFFFFF
     return cfg_id, f"C {cfg_id} {sda} {scl} {body}\n"
 
@@ -128,46 +107,41 @@ def _i2c(part, sample, parts, sda, scl):
     scl_up = bool(line.get("scl_released_high", sample["scl"]))
     sda_drive = line.get("sda_drive_low", True)
     scl_drive = line.get("scl_drive_low", True)
-    rail = sample.get("rail") or {}
-    vcc_wire = ("ok" if rail.get("vcc_state") == "ok" else
-                "unknown" if not rail or rail.get("vcc_state") == "unknown" else "check")
-    gnd_wire = ("ok" if rail.get("gnd_state") == "ok" else
-                "unknown" if not rail or rail.get("gnd_state") == "unknown" else "check")
     addr = part["arg"]
     if sda_drive is False:
         return _d("fault", "SDA_STUCK_HIGH", "SDA cannot be pulled LOW",
-                  f"Check for a short to 3V3 on SDA GPIO{sda}.", VCC=vcc_wire, GND=gnd_wire, SDA="fault", SCL="check")
+                  f"Check for a short to 3V3 on SDA GPIO{sda}.", VCC="check", GND="check", SDA="fault", SCL="check")
     if scl_drive is False:
         return _d("fault", "SCL_STUCK_HIGH", "SCL cannot be pulled LOW",
-                  f"Check for a short to 3V3 on SCL GPIO{scl}.", VCC=vcc_wire, GND=gnd_wire, SDA="check", SCL="fault")
+                  f"Check for a short to 3V3 on SCL GPIO{scl}.", VCC="check", GND="check", SDA="check", SCL="fault")
     if not sda_up and not scl_up:
         return _d("check", "BUS_LOW", "I2C bus is LOW; power or pull-ups need checking",
                   "Check VCC, GND and external pull-ups before calling this a wiring fault.",
-                  VCC=vcc_wire, GND=gnd_wire, SDA="check", SCL="check")
+                  VCC="check", GND="check", SDA="check", SCL="check")
     if not sda_up:
         return _d("check", "SDA_LOW", "SDA is not released HIGH",
                   "Check the SDA pull-up and wiring. This is an electrical clue, not proof of a loose wire.",
-                  VCC=vcc_wire, GND=gnd_wire, SDA="check", SCL="ok")
+                  VCC="check", GND="check", SDA="check", SCL="ok")
     if not scl_up:
         return _d("check", "SCL_LOW", "SCL is not released HIGH",
                   "Check the SCL pull-up and wiring. This is an electrical clue, not proof of a loose wire.",
-                  VCC=vcc_wire, GND=gnd_wire, SDA="ok", SCL="check")
+                  VCC="check", GND="check", SDA="ok", SCL="check")
     if addr in sample["found"]:
-        return _d("ok", "OK", "Responding", VCC=vcc_wire, GND=gnd_wire, SDA="ok", SCL="ok")
+        return _d("ok", "OK", "Responding", VCC="ok", GND="ok", SDA="ok", SCL="ok")
     if addr in sample["reversed"]:
         return _d("fault", "SWAPPED", "SDA and SCL are likely swapped", "Swap this device's SDA and SCL.",
-                  VCC=vcc_wire, GND=gnd_wire, SDA="fault", SCL="fault")
+                  VCC="ok", GND="ok", SDA="fault", SCL="fault")
     expected = {p["arg"] for p in parts if p["type"] == "I"}
     strays = [hex(a) for a in sample["found"] if a not in expected]
     if strays:
         return _d("fault", "WRONG_ADDRESS", f"Not at {hex(addr)}; something replies at {', '.join(strays)}",
-                  "Correct the address of this component.", VCC=vcc_wire, GND=gnd_wire, SDA="check", SCL="check")
+                  "Correct the address of this component.", VCC="check", GND="check", SDA="check", SCL="check")
     if expected & set(sample["found"]):
         return _d("fault", "DEVICE_SILENT", "Other I2C devices reply, this one does not",
                   "The bus works, so check this device's own four wires, then the module.",
-                  VCC=vcc_wire, GND=gnd_wire, SDA="check", SCL="check")
+                  VCC="check", GND="check", SDA="check", SCL="check")
     return _d("check", "NO_REPLY", "No I2C device replied",
-              "Check the device address, VCC, GND and both data wires.", VCC=vcc_wire, GND=gnd_wire, SDA="check", SCL="check")
+              "Check the device address, VCC, GND and both data wires.", VCC="check", GND="check", SDA="check", SCL="check")
 
 
 def diagnose(parts, sample, age, sda=21, scl=22):
@@ -202,9 +176,8 @@ def diagnose(parts, sample, age, sda=21, scl=22):
                    "Pressed (or shorted to GND)" if value else "Released",
                    "Hold the button for 2 seconds, then let go.", SIGNAL="unknown")
         else:
-            instruction = ("Test the buzzer manually and confirm what happened." if kind == "Z" else
-                           "Check the LED or relay manually and confirm what happened.")
-            d = _d("check", "NEEDS_YOU", "Cannot report back", instruction, SIGNAL="unknown")
+            d = _d("check", "NEEDS_YOU", "Cannot report back",
+                   "Press Test, then say whether it worked.", SIGNAL="unknown")
         out.append(d)
     return out
 
@@ -233,20 +206,6 @@ def validate_sample(sample, parts):
         keys = ("sda_drive_low", "scl_drive_low", "sda_released_high", "scl_released_high")
         if any(line.get(k) not in (0, 1, False, True) for k in keys):
             return "board line evidence flags are invalid"
-    rail = sample.get("rail")
-    if rail is not None:
-        if not isinstance(rail, dict):
-            return "board rail evidence is invalid"
-        if not _integer(rail.get("vcc_mv")) or not _integer(rail.get("gnd_mv")):
-            return "board rail voltage fields are invalid"
-        if rail.get("vcc_mv") < -1 or rail.get("gnd_mv") < -1:
-            return "board rail voltage cannot be negative"
-        if rail.get("vcc_state") not in {"ok", "low", "high", "unstable", "unknown"}:
-            return "board VCC state is invalid"
-        if rail.get("gnd_state") not in {"ok", "open", "check", "unknown"}:
-            return "board ground state is invalid"
-        if "vcc_span_mv" in rail and (not _integer(rail["vcc_span_mv"]) or rail["vcc_span_mv"] < -1):
-            return "board VCC variation field is invalid"
     pair = sample.get("gpio_pair")
     if pair is not None:
         if not isinstance(pair, dict) or pair.get("result") not in GPIO_PAIR_RESULTS:

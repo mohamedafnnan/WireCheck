@@ -11,10 +11,13 @@ from rules import PINS, TYPES, validate_project
 
 FORMAT = "wirecheck.project"
 VERSION = 1
-MAX_IMPORT_BYTES = 2 * 1024 * 1024
 _KIND_TO_TYPE = {
-    "i2c": "I", "dht": "D", "sensor": "S",
-    "button": "B", "buzzer": "Z", "led_or_relay": "O",
+    "i": "I", "i2c": "I", "i2c_device": "I",
+    "d": "D", "dht": "D", "dht11": "D", "dht22": "D",
+    "s": "S", "sensor": "S", "signal_sensor": "S",
+    "b": "B", "button": "B", "switch": "B",
+    "z": "Z", "buzzer": "Z",
+    "o": "O", "led": "O", "relay": "O", "led_or_relay": "O",
 }
 
 
@@ -31,33 +34,11 @@ def _int(value, field):
     raise ValueError(f"{field} must be an integer or 0x-prefixed number")
 
 
-def _integer(value):
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def _address(value, field):
-    if isinstance(value, bool):
-        raise ValueError(f"{field} must be a 7-bit I2C address")
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str):
-        raw = value.strip()
-        if raw.lower().startswith("0x") and re.fullmatch(r"0[xX][0-9a-fA-F]+", raw):
-            return int(raw[2:], 16)
-        if raw.isdecimal():
-            return int(raw, 10)
-    raise ValueError(f"{field} must be a complete decimal or hexadecimal address")
-
-
 def _document_object(text):
     if not isinstance(text, str) or not text.strip():
         raise ValueError("WireCheck import is empty")
     candidates = [text.strip()]
-    if "```" in text:
-        matches = list(re.finditer(r"```([A-Za-z0-9_-]*)[ \t]*\r?\n(.*?)```", text, re.S))
-        if len(matches) != 1 or matches[0].group(1).lower() not in ("", "json", "wirecheck"):
-            raise ValueError("WireCheck import must contain exactly one supported fenced JSON object")
-        candidates = [matches[0].group(2).strip()]
+    candidates.extend(match.group(1).strip() for match in re.finditer(r"```(?:json|wirecheck)?\s*\n?(.*?)```", text, re.I | re.S))
     error = None
     for candidate in candidates:
         try:
@@ -73,21 +54,14 @@ def _document_object(text):
 def document_to_project(document):
     if not isinstance(document, dict):
         raise ValueError("WireCheck document must be a JSON object")
-    if set(document) != {"format", "version", "board", "components"}:
-        raise ValueError("WireCheck v1 requires exactly format, version, board, and components")
-    if document.get("format") != FORMAT:
+    if document.get("format") not in (None, FORMAT):
         raise ValueError(f"unsupported WireCheck format: {document.get('format')}")
-    version = document.get("version", VERSION)
-    if isinstance(version, bool) or not isinstance(version, int) or version != VERSION:
+    if document.get("version", VERSION) != VERSION:
         raise ValueError("unsupported WireCheck document version")
-    board = document.get("board")
-    if (not isinstance(board, dict) or not {"sda", "scl"}.issubset(board)
-            or set(board) - {"sda", "scl", "vcc_sense", "gnd_sense"}):
-        raise ValueError("WireCheck board has missing or unsupported fields")
-    if not _integer(board["sda"]) or not _integer(board["scl"]):
-        raise ValueError("board.sda and board.scl must be integers")
-    sda, scl = board["sda"], board["scl"]
-    raw_parts = document.get("components")
+    board = document.get("board") if isinstance(document.get("board"), dict) else document
+    sda = _int(board.get("sda", 21), "board.sda")
+    scl = _int(board.get("scl", 22), "board.scl")
+    raw_parts = document.get("components", document.get("parts"))
     if not isinstance(raw_parts, list):
         raise ValueError("WireCheck document needs a components array")
     parts = []
@@ -97,29 +71,15 @@ def document_to_project(document):
         name = item.get("name")
         if not isinstance(name, str) or not name.strip():
             raise ValueError(f"components[{index}].name must be non-empty")
-        raw_kind = item.get("kind")
+        raw_kind = item.get("kind", item.get("type"))
         kind = _KIND_TO_TYPE.get(str(raw_kind).strip().lower()) if raw_kind is not None else None
         if kind is None or kind not in TYPES:
             raise ValueError(f"components[{index}].kind is unsupported")
-        expected = {"name", "kind", "address"} if kind == "I" else {"name", "kind", "gpio"}
-        if set(item) != expected:
-            raise ValueError(f"components[{index}] fields do not match its kind")
-        value = item["address"] if kind == "I" else item["gpio"]
-        if kind != "I" and not _integer(value):
-            raise ValueError(f"components[{index}].gpio must be an integer")
-        arg = _address(value, f"components[{index}].address") if kind == "I" else value
-        parts.append({"name": name.strip(), "type": kind, "arg": arg})
+        value = item.get("address") if kind == "I" else item.get("gpio", item.get("pin", item.get("arg")))
+        if value is None:
+            raise ValueError(f"components[{index}] needs an address" if kind == "I" else f"components[{index}] needs gpio")
+        parts.append({"name": name.strip(), "type": kind, "arg": _int(value, f"components[{index}] value")})
     project = {"sda": sda, "scl": scl, "parts": parts}
-    if "vcc_sense" in board:
-        value = board["vcc_sense"]
-        if value is not None and not _integer(value):
-            raise ValueError("board.vcc_sense must be an integer or null")
-        project["vcc_sense"] = value
-    if "gnd_sense" in board:
-        value = board["gnd_sense"]
-        if value is not None and not _integer(value):
-            raise ValueError("board.gnd_sense must be an integer or null")
-        project["gnd_sense"] = value
     errors = validate_project(project)
     if errors:
         raise ValueError("; ".join(errors))
@@ -132,10 +92,6 @@ def parse_wirecheck_text(text):
 
 
 def parse_wirecheck_bytes(data):
-    if not isinstance(data, (bytes, bytearray)):
-        raise ValueError("WireCheck import must be bytes")
-    if len(data) > MAX_IMPORT_BYTES:
-        raise ValueError(f"WireCheck import exceeds {MAX_IMPORT_BYTES} bytes")
     return parse_wirecheck_text(data.decode("utf-8-sig"))
 
 
@@ -150,9 +106,4 @@ def project_to_document(project):
         item = {"name": part["name"], "kind": reverse[part["type"]]}
         item["address" if part["type"] == "I" else "gpio"] = hex(part["arg"]) if part["type"] == "I" else part["arg"]
         components.append(item)
-    board = {"sda": project["sda"], "scl": project["scl"]}
-    if project.get("vcc_sense") is not None:
-        board["vcc_sense"] = project["vcc_sense"]
-    if project.get("gnd_sense") is not None:
-        board["gnd_sense"] = project["gnd_sense"]
-    return {"format": FORMAT, "version": VERSION, "board": board, "components": components}
+    return {"format": FORMAT, "version": VERSION, "board": {"sda": project["sda"], "scl": project["scl"]}, "components": components}
