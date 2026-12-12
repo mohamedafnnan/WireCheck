@@ -83,6 +83,35 @@ test('telemetry maps supported component results into shared dashboard states', 
   ]);
 });
 
+test('every catalog module exposes a complete relevant connection map', () => {
+  const { api } = dashboard();
+  assert.ok(api.COMPONENT_CATALOG.length > 0);
+  for (const item of api.COMPONENT_CATALOG) {
+    assert.ok(api.CATALOG_CONNECTIONS[item.id], `${item.id} is missing a connection map`);
+    assert.ok(api.CATALOG_CONNECTIONS[item.id].length >= 3, `${item.id} needs at least power, ground, and signal/bus connections`);
+    assert.deepEqual(item.connections, api.CATALOG_CONNECTIONS[item.id]);
+    assert.ok(item.connections.every(connection => typeof connection === 'string' && connection.trim()));
+  }
+  assert.equal(api.CATALOG_CONNECTIONS.hcsr04.length, 4);
+});
+
+test('hardware connection successes and failures are recorded in history', () => {
+  const { api } = dashboard();
+  api.state.parts = [{ name: 'DHT', type: 'D', arg: 4, state: 'unknown' }];
+  const sample = () => ({ cfg: api.command().id, r: [0], found: [], reversed: [] });
+
+  api.applyTelemetry(sample());
+  assert.equal(api.state.events[0].component, 'DHT');
+  assert.equal(api.state.events[0].action, 'Connection failed');
+
+  api.applyTelemetry({ ...sample(), r: [1] });
+  assert.equal(api.state.events[0].action, 'Connection succeeded');
+  assert.equal(api.state.events.length, 2);
+
+  api.applyTelemetry({ ...sample(), r: [1] });
+  assert.equal(api.state.events.length, 2, 'unchanged telemetry should not duplicate history entries');
+});
+
 test('telemetry with a stale configuration ID cannot mutate dashboard state', () => {
   const { api } = dashboard();
   const before = Array.from(api.state.parts, part => part.state);
@@ -138,6 +167,11 @@ test('browser 3D view loads the CC0 GLB through locally bundled Three.js and GLT
   assert.match(topology3DSource, /new THREE\.CatmullRomCurve3/);
   assert.match(topology3DSource, /new THREE\.TubeGeometry/);
   assert.match(topology3DSource, /ResizeObserver/);
+  assert.match(topology3DSource, /function draggableIndex\(event\)/);
+  assert.match(topology3DSource, /canvas\.addEventListener\('pointerdown', pointerDown\)/);
+  assert.match(topology3DSource, /canvas\.addEventListener\('pointermove', pointerMove\)/);
+  assert.match(topology3DSource, /componentPositions\[draggingIndex\] = next/);
+  assert.match(topology3DSource, /buildOverlays\(\)/);
   assert.match(vendorNotes, /three.*0\.128\.0/i);
   assert.match(vendorLicense, /MIT License/);
   assert.match(html, /creativecommons\.org\/publicdomain\/zero\/1\.0/);
