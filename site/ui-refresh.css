@@ -106,3 +106,5 @@ body { background: #f1f5f9; }
 }
 #board-warning{border-left:3px solid #e8ae32;padding-left:10px}
 #firmware-board-note{display:block;margin-top:8px}
+
+.catalog-connections{display:block;color:#9fb4c9;line-height:1.4;margin-top:4px}.connection-help{border:1px solid rgba(124,167,199,.25);border-radius:10px;padding:9px 11px;color:#b8cada;font-size:12px;line-height:1.45}.connection-help span{display:block}
