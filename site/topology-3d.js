@@ -112,10 +112,38 @@
 
   function componentModel(part) {
     const group = new THREE.Group();
+    const componentName = String(part.name || '').toLowerCase();
+    const isUltrasonic = componentName.includes('hc-sr04') || componentName.includes('ultrasonic');
+    const isLcd = componentName.includes('lcd');
+    const isBreakout = componentName.includes('bme280') || componentName.includes('mpu6050');
+    const isPir = componentName.includes('pir');
     const pcb = part.type === 'D' ? 0xeff2ed : part.type === 'I' ? 0x146899 : 0x176d50;
     addBox(group, 0.88, 0.12, 0.62, pcb, 0, 0.16, 0);
 
-    if (part.type === 'I') {
+    if (isUltrasonic) {
+      addBox(group, 1.2, 0.1, 0.62, 0x1a91a8, 0, 0.22, 0);
+      addCylinder(group, 0.26, 0.26, 0.22, 0xb8c4cc, -0.32, 0.42, 0, 28);
+      addCylinder(group, 0.26, 0.26, 0.22, 0xb8c4cc, 0.32, 0.42, 0, 28);
+      addCylinder(group, 0.2, 0.2, 0.025, 0x27323d, -0.32, 0.54, 0, 28);
+      addCylinder(group, 0.2, 0.2, 0.025, 0x27323d, 0.32, 0.54, 0, 28);
+      for (let i = -1; i <= 1; i += 1) addCylinder(group, 0.02, 0.02, 0.17, 0xb9c5cc, i * 0.16, 0.015, 0.33, 8);
+    } else if (isLcd) {
+      addBox(group, 1.3, 0.12, 0.72, 0x1d7f58, 0, 0.22, 0);
+      addBox(group, 1.03, 0.04, 0.36, 0x142029, 0, 0.31, -0.02, { roughness: 0.3 });
+      for (let row = 0; row < 2; row += 1) addBox(group, 0.74, 0.008, 0.018, 0x6bd0a2, 0, 0.34, -0.12 + row * 0.15, { emissive: 0x164f39, emissiveIntensity: 0.45 });
+      for (let i = -3; i <= 3; i += 1) addCylinder(group, 0.02, 0.02, 0.15, 0xb9c5cc, i * 0.13, 0.015, 0.4, 8);
+    } else if (isBreakout) {
+      addBox(group, 0.82, 0.12, 0.56, 0x193d8d, 0, 0.23, 0);
+      addBox(group, 0.28, 0.12, 0.22, 0x252d38, 0, 0.34, 0, { roughness: 0.35 });
+      addBox(group, 0.16, 0.06, 0.12, 0xd6b55c, -0.24, 0.32, 0.13);
+      for (let i = -2; i <= 2; i += 1) addCylinder(group, 0.02, 0.02, 0.15, 0xb9c5cc, i * 0.14, 0.015, 0.3, 8);
+    } else if (isPir) {
+      addBox(group, 0.9, 0.12, 0.58, 0xc7d3db, 0, 0.2, 0);
+      addCylinder(group, 0.3, 0.34, 0.34, 0xf5f7f8, 0, 0.48, 0, 28);
+      addCylinder(group, 0.02, 0.02, 0.15, 0xb9c5cc, -0.18, 0.015, 0.3, 8);
+      addCylinder(group, 0.02, 0.02, 0.15, 0xb9c5cc, 0, 0.015, 0.3, 8);
+      addCylinder(group, 0.02, 0.02, 0.15, 0xb9c5cc, 0.18, 0.015, 0.3, 8);
+    } else if (part.type === 'I') {
       addBox(group, 0.64, 0.035, 0.39, 0x07151c, 0, 0.24, 0, { roughness: 0.26, metalness: 0.14 });
       addBox(group, 0.46, 0.008, 0.018, 0x4bd5d0, 0, 0.261, -0.11, { emissive: 0x164f55, emissiveIntensity: 0.55 });
       for (let i = -2; i <= 2; i += 1) addCylinder(group, 0.025, 0.025, 0.15, 0xb9c5cc, i * 0.14, 0.015, 0.33, 8);

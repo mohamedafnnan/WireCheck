@@ -40,9 +40,9 @@ body { background: #f1f5f9; }
 .readiness-copy strong { display: block; font-size: 15px; }
 .readiness-copy span { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
 .readiness-action { flex: 0 0 auto; }
-.metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: stretch; }
 .metric { min-height: 86px; border-radius: 8px; }
-.metric.rail { grid-column: span 2; }
+.metric.rail { grid-column: 1 / -1; min-height: 64px; }
 .metric.rail .metric-value { font-size: 16px; line-height: 1.25; }
 .overview-card, .diagnostic-card, .test-block, .panel-intro, .firmware-actions { border-radius: 8px; box-shadow: var(--shadow-lg); }
 .overview-card { padding: 20px; }
@@ -55,6 +55,17 @@ body { background: #f1f5f9; }
 .empty-state { padding: 25px; border: 1px dashed #b8c7d6; border-radius: 8px; background: var(--surface-soft); color: var(--muted); text-align: center; }
 .mobile-configure, .sidebar-mobile-heading { display: none; }
 .sr-only { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip: rect(0, 0, 0, 0) !important; white-space: nowrap !important; border: 0 !important; }
+.component-catalog { display: grid; gap: 6px; max-height: 255px; overflow: auto; margin: 4px 0 12px; padding-right: 2px; }
+.catalog-item { display: flex; align-items: flex-start; flex-direction: column; gap: 2px; width: 100%; padding: 8px 10px; text-align: left; border-color: #d7e2ec; background: #f8fbfe; }
+.catalog-item:hover { border-color: var(--blue-strong); background: var(--blue-soft); }
+.catalog-item strong { color: #294862; font-size: 12px; }
+.catalog-item span { color: var(--muted); font-size: 10px; line-height: 1.35; }
+.catalog-empty { margin: 3px 0 8px; color: var(--muted); font-size: 11px; }
+.cad-sources { margin-top: 10px; padding-top: 6px; border-top: 1px solid #2d4561; }
+.cad-sources summary { color: #b8cee3; }
+.cad-sources ul { margin: 8px 0 0; padding-left: 18px; color: #9fb1c4; font-size: 11px; }
+.cad-sources li + li { margin-top: 4px; }
+.cad-sources a { color: #8fc2ed; }
 
 @media (max-width: 900px) {
   .topbar { position: sticky; }
@@ -86,9 +97,10 @@ body { background: #f1f5f9; }
   .readiness-action button { width: 100%; }
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .metric { padding: 12px; min-height: 78px; }
-  .metric.rail { grid-column: span 2; }
+  .metric.rail { grid-column: 1 / -1; }
   .metric-value { font-size: 22px; }
   .card-heading { gap: 10px; }
   .wiring-map { padding-left: 0; padding-right: 0; }
   .wire-row { grid-template-columns: 76px minmax(25px, 1fr) 82px; gap: 7px; }
+  .component-catalog { max-height: 220px; }
 }

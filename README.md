@@ -195,6 +195,12 @@ The board is Innerscene's ESP32-DevKitC V4 CAD model, released under [CC0 1.0](h
 
 This is a representative board model based on published dimensions. The colored paths and component cards are logical overlays driven by simulator state or telemetry. They do not show actual physical wire routing, prove a wire's location, or measure a real breadboard. Keep the existing disconnected, unpowered, current-limited low-voltage safety rules when testing hardware.
 
+### Sensor and display catalog
+
+The browser dashboard includes a searchable catalog of common modules, including HC-SR04 ultrasonic, 0.96-inch SSD1306 OLED, 16×2 LCD, BME280, MPU6050, DHT11, DHT22, PIR, photoresistor, capacitive soil moisture, servo, relay, rotary encoder, NeoPixel, and microphone modules. Catalog entries prefill a compatible WireCheck component type and a suggested address or GPIO; multi-pin modules such as HC-SR04 are intentionally labeled when the current firmware protocol only models one signal pin.
+
+The local 3D meshes are lightweight visual representations. Their dimensional references are the CC0 Innerscene models for the [HC-SR04 ultrasonic module](https://www.innerscene.com/tools/library/3d-parts/hc-sr04-ultrasonic-module-6c2aeced), [0.96-inch OLED breakout](https://www.innerscene.com/tools/library/3d-parts/0-96-inch-oled-breakout-e4780aab), [DHT22](https://www.innerscene.com/tools/library/3d-parts/dht22-temperature-humidity-sensor-abafcbea), [DHT11 module](https://www.innerscene.com/tools/library/3d-parts/dht11-temperature-and-humidity-sensor-module-f1d233c0), and [16×2 LCD](https://www.innerscene.com/tools/library/3d-parts/16-x-2-character-lcd-75d8c18b). These sources provide STEP downloads and viewer exports such as GLB; the public dashboard keeps the current runtime self-contained and does not fetch CAD files at runtime.
+
 ## Repository and deployment
 
 The canonical repository is [https://github.com/mohamedafnnan/WireCheck.git](https://github.com/mohamedafnnan/WireCheck.git). The public browser dashboard is [https://mohamedafnnan.github.io/WireCheck/](https://mohamedafnnan.github.io/WireCheck/). GitHub Actions runs Python and browser tests, compiles the ESP32 Dev Module firmware, packages the site with the tracked firmware copy, uploads the Pages artifact, and deploys only after the preceding jobs pass. See docs/verification.md for reproducible commands, deployment checks, and physical-validation status.
