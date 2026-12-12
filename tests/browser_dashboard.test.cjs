@@ -139,6 +139,23 @@ test('hardware connection successes and failures are recorded in history', () =>
   assert.equal(api.state.events.length, 2, 'unchanged telemetry should not duplicate history entries');
 });
 
+test('OLED components expose a hardware test action and update status colors', () => {
+  const { api, element } = dashboard();
+  api.state.parts = [{ name: '0.96″ SSD1306 OLED', type: 'I', arg: 60, state: 'unknown' }];
+  api.render();
+  assert.match(element('diagnostic-cards').innerHTML, /Test OLED pattern/);
+  assert.match(element('diagnostic-cards').innerHTML, /state-pill unknown/);
+
+  api.applyTelemetry({ cfg: api.command().id, r: [0], found: [60], reversed: [] });
+  assert.match(element('diagnostic-cards').innerHTML, /state-pill ok/);
+  assert.match(element('metrics').innerHTML, /Working/);
+  assert.match(element('wiring-map').innerHTML, /wire-line ok/);
+
+  api.applyTelemetry({ cfg: api.command().id, r: [0], found: [], reversed: [] });
+  assert.match(element('diagnostic-cards').innerHTML, /state-pill check/);
+  assert.match(element('wiring-map').innerHTML, /wire-line check/);
+});
+
 test('telemetry with a stale configuration ID cannot mutate dashboard state', () => {
   const { api } = dashboard();
   const before = Array.from(api.state.parts, part => part.state);
@@ -350,7 +367,7 @@ test('dashboard offers buzzer stimulus only and tears down after asynchronous se
   api.state.parts.push({ name: 'Relay', type: 'O', arg: 26, state: 'check' });
   api.render();
   const cards = elements.get('diagnostic-cards').innerHTML;
-  assert.equal((cards.match(/data-action="test"/g) || []).length, 1);
+  assert.equal((cards.match(/data-action="test"/g) || []).length, 2);
   assert.match(cards, /I checked it; it worked/);
 
   let closed = 0;

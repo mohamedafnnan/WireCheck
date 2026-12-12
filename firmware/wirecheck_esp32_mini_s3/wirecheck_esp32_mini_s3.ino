@@ -198,8 +198,57 @@ const char *gndState(int mv) {
   return "check";
 }
 
+void oledCommand(int address, uint8_t command) {
+  Wire.beginTransmission(address);
+  Wire.write(0x00);  // command stream
+  Wire.write(command);
+  Wire.endTransmission();
+}
+
+void oledInit(int address) {
+  const uint8_t init[] = {
+    0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40,
+    0x8D, 0x14, 0x20, 0x00, 0xA1, 0xC8, 0xDA, 0x12,
+    0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF
+  };
+  for (uint8_t command : init) oledCommand(address, command);
+}
+
+void oledTestPattern(int address) {
+  oledInit(address);
+  // SSD1306 128x64 checkerboard: a visible test pattern proves the I²C
+  // bus, controller address, display power, and panel data path together.
+  for (uint8_t page = 0; page < 8; ++page) {
+    oledCommand(address, 0xB0 | page);
+    oledCommand(address, 0x00);
+    oledCommand(address, 0x10);
+    for (uint8_t block = 0; block < 8; ++block) {
+      Wire.beginTransmission(address);
+      Wire.write(0x40);  // display data stream
+      uint8_t pattern = ((block + page) & 1) ? 0xAA : 0x55;
+      for (uint8_t i = 0; i < 16; ++i) Wire.write(pattern);
+      Wire.endTransmission();
+    }
+  }
+}
+
+void probeOled(int index) {
+  if (index < 0 || index >= partCount || parts[index].type != 'I') return;
+  int address = parts[index].arg;
+  if (address != 0x3C && address != 0x3D) return;  // common SSD1306 addresses
+  Wire.begin(sdaPin, sclPin);
+  Wire.setClock(100000);
+  Wire.setTimeOut(8);
+  oledTestPattern(address);
+  Wire.end();
+}
+
 void drive(int index) {
   if (index < 0 || index >= partCount) return;
+  if (parts[index].type == 'I') {
+    probeOled(index);
+    return;
+  }
   // Only the explicitly selected buzzer probe is actuated. LED/relay outputs
   // may control arbitrary loads and are always left for manual confirmation.
   if (parts[index].type != 'Z') return;
@@ -514,7 +563,7 @@ void loop() {
   int written = snprintf(out, sizeof(out),
            "{\"cfg\":%ld,\"sda\":%d,\"scl\":%d,\"found\":[%s],\"reversed\":[%s],\"r\":[%s],\"line\":{\"sda_drive_low\":%d,\"scl_drive_low\":%d,\"sda_released_high\":%d,\"scl_released_high\":%d,\"sda_external_high\":%d,\"scl_external_high\":%d},\"rail\":{\"vcc_mv\":%d,\"vcc_span_mv\":%d,\"vcc_state\":\"%s\",\"gnd_mv\":%d,\"gnd_state\":\"%s\"},\"gpio_pair\":%s}",
            configId,
-           sdaProbe.releasedHigh, sclProbe.releasedHigh,
+           sdaPin, sclPin,
            found.c_str(), reversed.c_str(), results.c_str(),
            sdaProbe.driveLow, sclProbe.driveLow,
            sdaProbe.releasedHigh, sclProbe.releasedHigh,
